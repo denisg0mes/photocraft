@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::crop_layer_cmds::{MAX_PICTURE_PIXELS, decode_png, encode_png};
+use crate::crop_layer_cmds::{MAX_PICTURE_PIXELS, Rgba8, decode_png, encode_png};
 
 const W: u32 = 120;
 const H: u32 = 80;
@@ -19,19 +19,25 @@ fn in_subject(x: i32, y: i32) -> bool {
 
 /// A red square ([`SUBJECT`]) on a blue Background at `depth`.
 fn document(depth: u32) -> Session {
+    document_with(W, H, SUBJECT, depth)
+}
+
+/// A red `subject` (x0, y0, x1, y1) on a blue `w × h` Background at `depth`.
+fn document_with(w: u32, h: u32, subject: [i32; 4], depth: u32) -> Session {
     let mut s = crate::session();
-    s.execute("file.new", json!({"width": W, "height": H, "depth": depth})).unwrap();
+    s.execute("file.new", json!({"width": w, "height": h, "depth": depth})).unwrap();
     s.edit("paint", |doc, _| {
         let bg = doc.layers[0].surface_mut().unwrap();
         let n = bg.channels();
-        let mut data = Vec::with_capacity((W * H) as usize * n);
-        for y in 0..H as i32 {
-            for x in 0..W as i32 {
-                let c = if in_subject(x, y) { [0.9, 0.1, 0.1, 1.0] } else { [0.1, 0.2, 0.8, 1.0] };
+        let mut data = Vec::with_capacity((w * h) as usize * n);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let red = (subject[0]..subject[2]).contains(&x) && (subject[1]..subject[3]).contains(&y);
+                let c = if red { [0.9, 0.1, 0.1, 1.0] } else { [0.1, 0.2, 0.8, 1.0] };
                 data.extend_from_slice(&c[..n]);
             }
         }
-        bg.write_region(Rect::new(0, 0, W as i32, H as i32), &data);
+        bg.write_region(Rect::new(0, 0, w as i32, h as i32), &data);
         Ok(())
     })
     .unwrap();
@@ -44,36 +50,83 @@ enum Answer {
     Mask {
         shrink: u32,
     },
+    /// Like a real model: the picture is looked at squeezed into `side × side` and the answer, at the picture's size,
+    /// is that look scaled back up, so its edge is soft over one of the look's pixels.
+    Model {
+        side: u32,
+    },
     Nothing,
     Unreachable,
 }
 
 struct FakeFinder {
     answer: Answer,
+    /// Questions from this one on (counting from 0) go unanswered.
+    unreachable_from: usize,
     asked: Mutex<Vec<(String, u32, u32)>>,
 }
 
 impl FakeFinder {
     fn new(answer: Answer) -> Arc<Self> {
-        Arc::new(FakeFinder { answer, asked: Mutex::new(Vec::new()) })
+        Self::unreachable_from(answer, usize::MAX)
     }
+
+    fn unreachable_from(answer: Answer, question: usize) -> Arc<Self> {
+        Arc::new(FakeFinder { answer, unreachable_from: question, asked: Mutex::new(Vec::new()) })
+    }
+}
+
+fn is_red(px: &[u8]) -> bool {
+    px[0] > 128 && px[2] < 128
+}
+
+/// The answer of [`Answer::Model`] for `sent`.
+fn model_answer(sent: &Rgba8, side: u32) -> Vec<u8> {
+    let (w, h) = (sent.width as usize, sent.height as usize);
+    let side = side as usize;
+    let centre = |i: usize, of: usize| (((i as f64 + 0.5) * of as f64 / side as f64) as usize).min(of - 1);
+    let look: Vec<f64> = (0..side * side).map(|i| f64::from(u8::from(is_red(&sent.pixels[(centre(i / side, h) * w + centre(i % side, w)) * 4..])))).collect();
+    let axis = |i: usize, of: usize| {
+        let s = ((i as f64 + 0.5) * side as f64 / of as f64 - 0.5).clamp(0.0, (side - 1) as f64);
+        let i0 = s.floor() as usize;
+        (i0, (i0 + 1).min(side - 1), s - i0 as f64)
+    };
+    let mut px = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let (y0, y1, ty) = axis(y, h);
+        for x in 0..w {
+            let (x0, x1, tx) = axis(x, w);
+            let row = |r: usize| look[r * side + x0] * (1.0 - tx) + look[r * side + x1] * tx;
+            let a = row(y0) * (1.0 - ty) + row(y1) * ty;
+            px.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
+        }
+    }
+    encode_png(sent.width, sent.height, 4, &px).unwrap()
 }
 
 impl ImageModels for FakeFinder {
     fn subject_mask(&self, address: &str, picture: &[u8], _cancelled: &dyn Fn() -> bool) -> std::result::Result<Vec<u8>, String> {
         let sent = decode_png(picture, MAX_PICTURE_PIXELS)?;
-        self.asked.lock().unwrap().push((address.to_string(), sent.width, sent.height));
+        let question = {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push((address.to_string(), sent.width, sent.height));
+            asked.len() - 1
+        };
+        if question >= self.unreachable_from {
+            return Err("the image generator at http://127.0.0.1:9 does not answer".into());
+        }
         let shrink = match self.answer {
             Answer::Unreachable => return Err("the image generator at http://127.0.0.1:9 does not answer".into()),
             Answer::Nothing => 1,
             Answer::Mask { shrink } => shrink,
+            Answer::Model { side } => return Ok(model_answer(&sent, side)),
         };
         let (w, h) = (sent.width / shrink, sent.height / shrink);
         let mut px = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
             for x in 0..w {
                 let at = (((y * shrink) * sent.width + x * shrink) * 4) as usize;
-                let red = sent.pixels[at] > 128 && sent.pixels[at + 2] < 128;
+                let red = is_red(&sent.pixels[at..]);
                 let alpha = if red && !matches!(self.answer, Answer::Nothing) { 255 } else { 0 };
                 px.extend_from_slice(&[0, 0, 0, alpha]);
             }
@@ -109,7 +162,8 @@ fn the_finders_mask_becomes_the_layer_mask_in_one_step() {
             assert!(coverage(&s, x, y) < 0.01, "depth {depth}: ({x}, {y}) is background");
         }
         let asked = finder.asked.lock().unwrap().clone();
-        assert_eq!(asked, vec![("http://127.0.0.1:3002".to_string(), W, H)], "the whole layer goes at its own size, to the preference's address");
+        assert_eq!(asked[0], ("http://127.0.0.1:3002".to_string(), W, H), "the whole layer goes at its own size, to the preference's address");
+        assert!(asked.iter().all(|(address, _, _)| address == "http://127.0.0.1:3002"), "{asked:?}");
         s.execute("edit.undo", json!({})).unwrap();
         assert!(s.active().unwrap().doc.layer(active(&s)).unwrap().mask.is_none(), "depth {depth}: undo takes the mask away");
     }
@@ -197,4 +251,52 @@ fn on_a_layer_smaller_than_the_canvas_the_mask_lands_on_its_own_pixels() {
     for (x, y) in [(40, 23), (63, 30), (50, 37), (25, 15), (5, 5)] {
         assert!(coverage(&s, x, y) < 0.01, "({x}, {y}) is not");
     }
+}
+
+/// How many pixels of row `y` between `from` and `to` are neither subject nor background.
+fn soft_pixels(s: &Session, y: i32, from: i32, to: i32) -> usize {
+    (from..to).filter(|&x| (0.1..0.9).contains(&coverage(s, x, y))).count()
+}
+
+#[test]
+fn a_small_subject_is_looked_at_again_closer_and_its_edge_comes_back_crisp() {
+    let (w, h) = (480, 320);
+    let subject = [200, 130, 280, 190];
+    let side = 32;
+    let mut s = document_with(w, h, subject, 8);
+    let finder = FakeFinder::new(Answer::Model { side });
+    s.image_models = Some(finder.clone());
+    assert_eq!(s.execute(CMD, json!({})).unwrap()["method"], "generator");
+    let asked = finder.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "a second, closer look: {asked:?}");
+    assert_eq!((asked[0].1, asked[0].2), (w, h));
+    let (cw, ch) = (asked[1].1 as i32, asked[1].2 as i32);
+    assert!(cw > subject[2] - subject[0] && ch > subject[3] - subject[1] && cw < w as i32 / 2, "the subject with a margin: {cw} x {ch}");
+    let one_look_pixel = (w / side) as usize;
+    let y = (subject[1] + subject[3]) / 2;
+    let soft = soft_pixels(&s, y, subject[0] - 30, subject[0] + 30);
+    assert!(soft * 2 < one_look_pixel, "the edge is soft over {soft} px, a whole-picture look's pixel is {one_look_pixel}");
+    let near = one_look_pixel as i32 / 3;
+    assert!(coverage(&s, subject[0] - near, y) < 0.5 && coverage(&s, subject[0] + near, y) > 0.5, "the edge is within {near} px of the subject's");
+    assert!(coverage(&s, 10, 10) < 0.01 && coverage(&s, 240, 160) > 0.99);
+}
+
+#[test]
+fn a_subject_that_fills_the_picture_is_looked_at_once() {
+    let mut s = document_with(W, H, [4, 4, W as i32 - 4, H as i32 - 4], 8);
+    let finder = FakeFinder::new(Answer::Model { side: 32 });
+    s.image_models = Some(finder.clone());
+    assert_eq!(s.execute(CMD, json!({})).unwrap()["method"], "generator");
+    assert_eq!(finder.asked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn when_the_closer_look_fails_the_first_answer_stands() {
+    let mut s = document(8);
+    let finder = FakeFinder::unreachable_from(Answer::Mask { shrink: 1 }, 1);
+    s.image_models = Some(finder.clone());
+    let reply = s.execute(CMD, json!({})).unwrap();
+    assert_eq!(reply["method"], "generator", "{reply}");
+    assert_eq!(finder.asked.lock().unwrap().len(), 2);
+    assert!(coverage(&s, 50, 40) > 0.99 && coverage(&s, 0, 0) < 0.01);
 }

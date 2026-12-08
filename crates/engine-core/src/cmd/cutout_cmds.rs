@@ -184,7 +184,9 @@ enum ModelFailure {
 }
 
 /// The subject `models` see in `area` of the layer (or of the composite with `sample_all`), mapped onto the area's
-/// pixel grid; `Ok(None)` when it found none. Its matte is soft already, so it is not refined.
+/// pixel grid; `Ok(None)` when it found none. Its matte is soft already, so it is not refined. When the subject is
+/// markedly smaller than `area`, the models look again at the subject alone ([`image_models::closer_look`]) and that
+/// answer is the subject; if the second look fails or finds nothing, the first stands.
 fn model_subject(
     doc: &Document,
     id: LayerId,
@@ -195,17 +197,25 @@ fn model_subject(
     ctx: &crate::jobs::JobCtx,
 ) -> std::result::Result<Option<Region>, ModelFailure> {
     ctx.progress(0.05, "Sending the image to the image generator");
-    let picture = with_doc_sampler(doc, Some(id), sample_all, |smp, _| image_models::picture(smp, area)).map_err(ModelFailure::Failed)?;
-    if ctx.cancelled() {
-        return Err(ModelFailure::Cancelled);
+    let ask = |area: Rect, stage: f32, message: &str| -> std::result::Result<Option<Region>, ModelFailure> {
+        let picture = with_doc_sampler(doc, Some(id), sample_all, |smp, _| image_models::picture(smp, area)).map_err(ModelFailure::Failed)?;
+        if ctx.cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        ctx.progress(stage, message);
+        let answer = models.subject_mask(address, &picture, &|| ctx.cancelled());
+        if ctx.cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        image_models::region_of(&answer.map_err(ModelFailure::Failed)?, area).map_err(ModelFailure::Failed)
+    };
+    let Some(found) = ask(area, 0.1, "Finding subject with the image generator")? else { return Ok(None) };
+    let Some(closer) = image_models::closer_look(&found, area) else { return Ok(Some(found)) };
+    match ask(closer, 0.35, "Looking closer at the subject") {
+        Ok(Some(close)) => Ok(Some(close)),
+        Ok(None) | Err(ModelFailure::Failed(_)) => Ok(Some(found)),
+        Err(ModelFailure::Cancelled) => Err(ModelFailure::Cancelled),
     }
-    ctx.progress(0.1, "Finding subject with the image generator");
-    let answer = models.subject_mask(address, &picture, &|| ctx.cancelled());
-    if ctx.cancelled() {
-        return Err(ModelFailure::Cancelled);
-    }
-    ctx.progress(0.6, "Masking subject");
-    image_models::region_of(&answer.map_err(ModelFailure::Failed)?, area).map_err(ModelFailure::Failed)
 }
 
 /// The new mask becomes the edit target, as after Add Layer Mask (#19673): the next brush stroke
