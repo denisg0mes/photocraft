@@ -20,7 +20,7 @@ use craft::draw::ui::crop::CropEvent;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::display::{Picture, PictureSize, Progress, Shade, Text};
-use craft::ui::list::{ThumbAspect, ThumbSize};
+use craft::ui::list::{ThumbAspect, ThumbPoints, ThumbSize};
 use craft::ui::runtime::env::Label;
 use craft::ui::style::TypeRole;
 use craft::ui::text::TextField;
@@ -541,9 +541,6 @@ pub(crate) fn task_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             };
             bar.label(tl!("Generative Expand").to_owned()).show(ui);
             Text::new(tl!(report.stage.label()).to_owned()).shade(Shade::Muted).show(ui);
-            if Button::new(label(tl!("Cancel"))).show(ui).clicked() {
-                run(app, &ctx, CANCEL, json!({}));
-            }
             return;
         }
         Phase::Ready(r) => {
@@ -560,7 +557,9 @@ pub(crate) fn task_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         }
         Phase::Idle | Phase::Failed(..) => {}
     }
-    if !app.generative_rt.fill || plan(app).is_err() {
+    // The offer shows once a drag of the frame or the image ends: the bar keeps its size, and so its place, while the
+    // drag runs (#20809).
+    if !app.generative_rt.fill || app.canvas_tools.crop.tool.dragging() || plan(app).is_err() {
         return;
     }
     if app.generative_rt.prompt_open {
@@ -570,16 +569,20 @@ pub(crate) fn task_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
 }
 
+/// While it generates or has variants, Generative Expand takes the task bar's commit buttons: one Cancel (stop the
+/// generation, or drop the variants) and Apply in place of the crop's Cancel and Done.
 pub(crate) fn owns_commit(app: &PhotocraftApp) -> bool {
-    matches!(app.generative_rt.phase, Phase::Ready(_))
+    matches!(app.generative_rt.phase, Phase::Running(_) | Phase::Ready(_))
 }
 
+/// The task bar's Cancel and Apply while [`owns_commit`]; Apply is greyed until variants arrive.
 pub(crate) fn commit_buttons(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    let ready = matches!(app.generative_rt.phase, Phase::Ready(_));
     if Button::new(label(tl!("Cancel"))).show(ui).clicked() {
         run(app, &ctx, CANCEL, json!({}));
     }
-    if Button::new(label(tl!("Apply"))).show(ui).clicked() {
+    if Button::new(label(tl!("Apply"))).enabled(ready).show(ui).clicked() {
         run(app, &ctx, APPLY, json!({}));
     }
 }
@@ -599,7 +602,10 @@ pub(crate) fn variants_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, area: e
                 let image = || variant.thumb_image();
                 let name = format!("{} {} / {count}", tl!("Variant"), index + 1);
                 let aspect = ThumbAspect::from_ratio(variant.width as f32 / variant.height.max(1) as f32);
-                let shown = Picture::new(name, variant.key, &image).aspect(aspect).extent(PictureSize::Thumb(ThumbSize::Large)).show(ui);
+                let shown = Picture::new(name, variant.key, &image)
+                    .aspect(aspect)
+                    .extent(PictureSize::Thumb(ThumbSize::Custom(ThumbPoints::new(ThumbPoints::MAX))))
+                    .show(ui);
                 let click = ui.interact(shown.rect, egui::Id::unique(("generative-expand-variant", variant.key)), egui::Sense::click());
                 if index == chosen {
                     ui.painter().rect_stroke(shown.rect.expand(2.0), 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
