@@ -53,7 +53,9 @@ fn a_hovered_mode_shows_on_the_canvas_until_the_pointer_leaves() {
     assert!(damage(&app, doc, revision, screen, 0).is_some(), "back to the document: the layer's area");
     hover(&mut app, &[top], Some(BlendMode::Multiply));
     app.frame += 2;
-    assert!(display_doc(&mut app, 0).is_none(), "a stale hover previews nothing");
+    assert!(display_doc(&mut app, 0).is_some(), "the list reports a mode once: it keeps showing in later frames");
+    crate::panel_docking::show_panel(&mut app, "layers", Some(false)).unwrap();
+    assert!(display_doc(&mut app, 0).is_none(), "a list whose panel no longer shows previews nothing");
 }
 
 #[test]

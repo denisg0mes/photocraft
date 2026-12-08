@@ -1,8 +1,9 @@
-//! Layers panel: hovering a mode in the open blend-mode list previews it on the layers it would
-//! change, the active one or every selected one (Photoshop's live blend-mode preview, #970). Hovering records nothing: leaving the list, or
-//! closing it without a choice, shows the document again, and choosing a mode commits it through
-//! `layer.setProps` (one history step). The canvas re-renders once per hovered mode, and only
-//! where the layer's blending can change pixels.
+//! Layers panel: hovering a mode in the open blend-mode list, or reaching it with the arrow keys,
+//! previews it on the layers it would change, the active one or every selected one (Photoshop's
+//! live blend-mode preview, #970). The preview lasts while the list stays open and records
+//! nothing: closing the list without a choice (Escape, a press outside) shows the document again,
+//! and choosing a mode commits it through `layer.setProps` (one history step). The canvas
+//! re-renders once per previewed mode, and only where the layer's blending can change pixels.
 
 use std::sync::Arc;
 
@@ -20,11 +21,9 @@ pub(crate) struct BlendPreview {
     doc: DocId,
     revision: u64,
     layers: Vec<LayerId>,
-    /// The mode under the pointer; `None` once it left the list (the rest stays for the
+    /// The mode the open list proposes; `None` once the list closed (the rest stays for the
     /// canvas's damage on its way back to the document).
     mode: Option<BlendMode>,
-    /// The frame the list was last drawn in: a list no longer drawn previews nothing.
-    frame: u64,
     /// Where the layers' blending can change pixels; `None` for anywhere.
     area: Option<Rect>,
     /// The document shown for `mode`, with its key.
@@ -33,19 +32,28 @@ pub(crate) struct BlendPreview {
     covered: Option<(u64, Rect, Vec<Rect>)>,
 }
 
-/// The Layers panel, each frame it draws `layer`'s blend-mode dropdown: the mode under the
-/// pointer in its open list, if any.
+/// The Layers panel, when the open blend-mode list of `layers` proposes another mode (the row
+/// under the pointer or the keys' lead), or closes: the proposed mode, or `None` once the list
+/// closed with or without a pick. The list reports a mode once, when its proposal changes, and the
+/// panel is a memoized view that runs only when something it shows changes (#16118): the preview
+/// lasts until the list reports again, the document changes, or the panel leaves the front.
 pub(crate) fn hover(app: &mut PhotocraftApp, layers: &[LayerId], mode: Option<BlendMode>) {
-    let frame = app.frame;
     let Some(st) = app.session.active() else { return };
     let (doc, revision) = (st.doc.id, st.revision);
     if let Some(p) = app.blend_preview.as_mut().filter(|p| p.doc == doc && p.revision == revision && p.layers == layers) {
-        p.frame = frame;
         if mode.is_none() {
             p.shown = None;
         }
+        let changed = p.mode != mode;
         p.mode = mode;
+        // A canvas that drew before the panel this frame (a panel in a window of its own) shows it in the next one.
+        if changed {
+            app.ctx().request_repaint();
+        }
         return;
+    }
+    if mode.is_some() {
+        app.ctx().request_repaint();
     }
     app.blend_preview = mode.and_then(|mode| {
         // Anywhere when any layer can change anything; else the union of their areas.
@@ -57,15 +65,25 @@ pub(crate) fn hover(app: &mut PhotocraftApp, layers: &[LayerId], mode: Option<Bl
                 _ => None,
             };
         }
-        Some(BlendPreview { doc, revision, layers: layers.to_vec(), mode: Some(mode), frame, area, shown: None, covered: None })
+        Some(BlendPreview { doc, revision, layers: layers.to_vec(), mode: Some(mode), area, shown: None, covered: None })
     });
+}
+
+/// What the canvas shows of the preview, for its version (`region_versions::canvas`): the preview's
+/// key while a mode shows, so the document area runs again for each mode the list proposes and when
+/// it closes, though no input reaches the area.
+pub(crate) fn canvas_key(app: &PhotocraftApp) -> Option<u64> {
+    let p = app.blend_preview.as_ref()?;
+    let mode = p.mode.filter(|_| crate::panel_docking::is_front(app, "layers"))?;
+    Some(preview_key(p.revision, &p.layers, mode))
 }
 
 /// The document to show while a blend mode is hovered in document `idx` (`canvas::display_doc`).
 pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> Option<(Arc<Document>, u64)> {
-    let frame = app.frame;
+    // A list whose panel no longer shows can't close with a report: its preview ends with the panel.
+    let listed = crate::panel_docking::is_front(app, "layers");
     let st = app.session.documents().get(idx)?;
-    let p = app.blend_preview.as_mut().filter(|p| p.doc == st.doc.id && p.revision == st.revision && p.frame + 1 >= frame)?;
+    let p = app.blend_preview.as_mut().filter(|p| listed && p.doc == st.doc.id && p.revision == st.revision)?;
     let mode = p.mode?;
     let key = preview_key(p.revision, &p.layers, mode);
     if let Some((k, shown)) = &p.shown
