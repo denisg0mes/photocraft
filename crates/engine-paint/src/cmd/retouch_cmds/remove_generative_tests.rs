@@ -195,3 +195,73 @@ fn the_tone_the_model_evens_out_around_the_hole_comes_in_smoothly_not_as_speckle
     assert!(steps < 1.01, "neighbours differ by at most the 8-bit document's own rounding: {lifts:?}");
     assert_eq!(pixel(&s, 2, 2), far, "a pixel with no change near it keeps its exact value");
 }
+
+/// A grey layer crossed by a thin dark line at row 31, like the edge of a window frame's lower rail: fine enough that the
+/// averaged change around the hole carries none of it.
+fn rail_session() -> Session {
+    let mut s = crate::session();
+    s.execute("file.new", json!({"width": 120, "height": 64})).unwrap();
+    s.edit("setup", |doc, active| {
+        let b = doc.bounds();
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let fmt = surf.format();
+        let mut data = Vec::new();
+        for y in b.y0..b.y1 {
+            for _ in b.x0..b.x1 {
+                let v = if y == 31 { 0.1 } else { 0.7 };
+                data.extend(photocraft_raster::from_rgba(&fmt, [v, v, v, 1.0]));
+            }
+        }
+        surf.write_region(b, &data);
+        Ok(())
+    })
+    .unwrap();
+    s
+}
+
+/// Repaints the hole and 8 pixels around it (as the remover's own paste does) with the picture moved down by
+/// [`Self::0`] rows: the line continues, a few pixels too low.
+struct Shifted(usize);
+
+impl ImageModels for Shifted {
+    fn remove_object(&self, _address: &str, picture: &[u8], mask: &[u8], _cancelled: &dyn Fn() -> bool) -> std::result::Result<Vec<u8>, String> {
+        let picture = decode_png(picture, MAX_PICTURE_PIXELS)?;
+        let mask = decode_png(mask, MAX_PICTURE_PIXELS)?;
+        let (w, h) = (picture.width as usize, picture.height as usize);
+        let masked = |x: usize, y: usize| mask.pixels[(y * w + x) * 4] > 128;
+        let near = |x: usize, y: usize| (y.saturating_sub(8)..(y + 9).min(h)).any(|yy| (x.saturating_sub(8)..(x + 9).min(w)).any(|xx| masked(xx, yy)));
+        let mut rgb = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let from = if near(x, y) { y.saturating_sub(self.0) } else { y };
+                rgb.extend_from_slice(&picture.pixels[(from * w + x) * 4..][..3]);
+            }
+        }
+        encode_png(picture.width, picture.height, 3, &rgb)
+    }
+}
+
+/// The line's centre in column `x`: the darkness-weighted mean row over rows 20..50.
+fn rail_centre(s: &Session, x: i32) -> f32 {
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for y in 20..50 {
+        let dark = (0.4 - pixel(s, x, y)[0]).max(0.0);
+        sum += dark * y as f32;
+        weight += dark;
+    }
+    sum / weight
+}
+
+#[test]
+fn a_pattern_the_model_continues_a_few_pixels_off_fades_in_at_the_holes_edge_instead_of_stepping() {
+    let mut s = rail_session();
+    s.image_models = Some(Arc::new(Shifted(3)));
+    let far = pixel(&s, 2, 2);
+    s.execute("paint.remove", json!({"points": [[60, 8], [60, 56]], "size": 40, "mode": "generative"})).unwrap();
+    let centres: Vec<f32> = (0..120).map(|x| rail_centre(&s, x)).collect();
+    assert!((centres[60] - 34.0).abs() < 0.2, "the hole holds the model's line, 3 rows lower: {}", centres[60]);
+    assert!((centres[2] - 31.0).abs() < 0.2, "far from the hole the line is the original: {}", centres[2]);
+    let step = centres.windows(2).map(|p| (p[1] - p[0]).abs()).fold(0.0, f32::max);
+    assert!(step < 1.2, "the 3-row offset spreads over several columns, no step at the edge: {centres:?}");
+    assert_eq!(pixel(&s, 2, 2), far, "a pixel with no change near it keeps its exact value");
+}

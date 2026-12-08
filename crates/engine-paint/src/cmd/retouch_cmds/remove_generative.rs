@@ -5,9 +5,11 @@
 //! The models get the hole's surroundings, not just the patch-completion window: the remover looks at about three
 //! times the object's size around it, so the picture sent reaches [`CONTEXT`] times the strokes' larger side past
 //! them on every side, within the canvas and [`MAX_PICTURE_PIXELS`]. What comes back is the whole picture; the
-//! fill takes the hole whole, and around it the model's change (a shadow it took away, the tone it evened out)
-//! averaged over [`SPREAD`] pixels, added to the original pixels so a 16-bit document keeps its precision. Pixels
-//! with no change near them stay untouched.
+//! fill takes the hole whole; just outside it the model's own picture fades into the original over a band a little
+//! wider for a larger brush ([`FEATHER_SHARE`]), so a pattern the model continued a few pixels off doesn't step at
+//! the edge; further out the model's change (a shadow it took away, the tone it evened out) comes averaged over
+//! [`SPREAD`] pixels. Changes are added to the original pixels so a 16-bit document keeps its precision. Pixels with
+//! no change near them stay untouched.
 
 use photocraft_color::{ColorMode, SampleType};
 use photocraft_engine_core::crop_layer_cmds::{decode_png, encode_png};
@@ -35,6 +37,17 @@ const SPREAD: usize = 4;
 
 /// The average change, in 8-bit levels, from which a pixel takes the model's change whole; below it, in proportion.
 const FULL_CHANGE: f32 = 1.0;
+
+/// The width of the band outside the hole over which the model's own picture fades into the original, as a share of
+/// the brush size, within [`MIN_FEATHER`]..[`MAX_FEATHER`] pixels.
+///
+/// The model repaints the hole a little off the original: a window rail or a woven pattern continues a few pixels
+/// higher or out of phase. Taken whole up to the hole's edge and not past it, that showed as a step along the edge.
+/// The band lies outside the hole, not inside, because the brush only just covers the object: pixels inside the hole
+/// may still be the object, and blending them back would bring its edge back as a ghost.
+const FEATHER_SHARE: f32 = 0.15;
+const MIN_FEATHER: f32 = 2.0;
+const MAX_FEATHER: f32 = 16.0;
 
 pub(super) enum Failure {
     Cancelled,
@@ -87,6 +100,66 @@ fn box_average(values: &[f32], skip: &[bool], w: usize, h: usize, radius: usize)
         }
     }
     out
+}
+
+/// The band's width for these strokes: [`FEATHER_SHARE`] of the largest brush.
+fn feather_width(plan: &Plan) -> f32 {
+    let size = plan.strokes.iter().map(|s| s.brush.size).fold(0.0f32, f32::max);
+    (size * FEATHER_SHARE).clamp(MIN_FEATHER, MAX_FEATHER)
+}
+
+/// The distance in pixels from each cell of a `w` × `h` grid to the nearest cell `hole` marks (0 inside it), by a
+/// two-pass chamfer with steps of 1 and √2; cells farther than `reach` may hold any value above it.
+fn distance_to_hole(hole: &[bool], w: usize, h: usize, reach: f32) -> Vec<f32> {
+    let far = reach + 2.0;
+    let mut d: Vec<f32> = hole.iter().map(|m| if *m { 0.0 } else { far }).collect();
+    let diagonal = std::f32::consts::SQRT_2;
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x > 0 {
+                v = v.min(d[i - 1] + 1.0);
+            }
+            if y > 0 {
+                v = v.min(d[i - w] + 1.0);
+                if x > 0 {
+                    v = v.min(d[i - w - 1] + diagonal);
+                }
+                if x + 1 < w {
+                    v = v.min(d[i - w + 1] + diagonal);
+                }
+            }
+            d[i] = v;
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x + 1 < w {
+                v = v.min(d[i + 1] + 1.0);
+            }
+            if y + 1 < h {
+                v = v.min(d[i + w] + 1.0);
+                if x + 1 < w {
+                    v = v.min(d[i + w + 1] + diagonal);
+                }
+                if x > 0 {
+                    v = v.min(d[i + w - 1] + diagonal);
+                }
+            }
+            d[i] = v;
+        }
+    }
+    d
+}
+
+/// How much of the model's own picture a pixel `distance` from the hole takes: all of it at the edge, none from
+/// `feather` on, along a smoothstep.
+fn model_weight(distance: f32, feather: f32) -> f32 {
+    let t = (distance / feather).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
 }
 
 fn to_byte(v: f32) -> u8 {
@@ -157,17 +230,31 @@ pub(super) fn remove(
             box_average(&signed, &hole, w as usize, h as usize, SPREAD)
         })
         .collect();
+    let feather = feather_width(plan);
+    let distance = distance_to_hole(&hole, w as usize, h as usize, feather);
     let mut data = img.data.clone();
     let mut changed = hole.clone();
-    for (i, (px, got)) in data.chunks_exact_mut(img.ch).zip(answer.pixels.chunks_exact(4)).enumerate() {
-        let share = if hole[i] { 1.0 } else { (spread[i] / FULL_CHANGE).min(1.0) };
+    for (i, ((px, got), sent)) in data.chunks_exact_mut(img.ch).zip(answer.pixels.chunks_exact(4)).zip(rgb.chunks_exact(3)).enumerate() {
         let inside = selected.as_ref().is_none_or(|s| s[i] > 0.0);
-        changed[i] = share > 0.0 && inside;
+        if hole[i] {
+            changed[i] = inside;
+            if inside {
+                for c in 0..3 {
+                    px[c] = f32::from(got[c]) / 255.0;
+                }
+            }
+            continue;
+        }
+        let share = (spread[i] / FULL_CHANGE).min(1.0);
+        let own = model_weight(distance[i], feather);
+        changed[i] = (share > 0.0 || (own > 0.0 && got[..3] != sent[..])) && inside;
         if !changed[i] {
             continue;
         }
         for c in 0..3 {
-            px[c] = if hole[i] { f32::from(got[c]) / 255.0 } else { (px[c] + share * delta[c][i] / 255.0).clamp(0.0, 1.0) };
+            let smooth = share * delta[c][i];
+            let exact = f32::from(got[c]) - f32::from(sent[c]);
+            px[c] = (px[c] + ((1.0 - own) * smooth + own * exact) / 255.0).clamp(0.0, 1.0);
         }
     }
     ctx.progress(0.95, "Removing with the image generator");
