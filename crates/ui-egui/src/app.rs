@@ -227,6 +227,7 @@ impl PhotocraftApp {
             slow_frames: Default::default(),
             prefs_rt: Default::default(),
             updates_rt: Default::default(),
+            generative_rt: Default::default(),
             discard: None,
             parked_save: None,
             save_dirs: HashMap::new(),

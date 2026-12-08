@@ -695,6 +695,8 @@ fn canvas_controls(
     // One contextual task bar per window: the active document's tile carries it, not the tile drawn last.
     if app.session.active_index() == Some(host.idx) {
         let mut drawn = crate::crop_task_bar::show(app, ui, bar_area);
+        // The generated variants show beside the frame's task bar, at the canvas's right edge.
+        crate::generative_expand::variants_panel(app, ui, bar_area);
         if primary {
             drawn |= crate::transform_task_bar::show(app, ui, bar_area);
             drawn |= crate::shape_task_bar::show(app, ui, bar_area);

@@ -54,6 +54,7 @@ mod count_history_names_tests;
 mod count_record_label_tests;
 #[cfg(test)]
 mod count_resize_tests;
+pub mod crop_layer_cmds;
 pub mod cutout_cmds;
 pub mod distort_cmds;
 pub mod document_preset_cmds;

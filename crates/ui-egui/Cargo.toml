@@ -63,6 +63,7 @@ web-time = { workspace = true }
 # open window (`craft::automation::agents`: the link, the launcher's switch, the Agents page) too.
 craft = { workspace = true, features = ["dialogs", "update", "automation-agents"] }
 rayon = { workspace = true }
+ureq = { version = "3", default-features = false }
 # Safe native UI-language APIs (Windows/macOS); no subprocess or web dependency.
 sys-locale = "=0.3.2"
 

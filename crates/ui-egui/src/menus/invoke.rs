@@ -212,6 +212,9 @@ fn invoke_early_commands(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str,
     if id == "ui.symmetryTransform" {
         return Some(crate::symmetry_ui::begin(app).map(|_| Value::Null));
     }
+    if let Some(r) = crate::generative_expand::invoke(app, id, params) {
+        return Some(r);
+    }
     if let Some(r) = crate::tool_reset::invoke(app, id, params) {
         return Some(r);
     }

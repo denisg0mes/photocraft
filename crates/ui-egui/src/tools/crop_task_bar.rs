@@ -2,13 +2,14 @@
 //! under the crop frame, as in the reference application. Left to right:
 //!
 //! 1. the grip (the bar's);
-//! 2. *Generative Expand goes here* once generative fill comes through the shared AI layer (#41,
-//!    #1199); until then it is left out, not shown disabled;
+//! 2. Generative Expand ([`crate::generative_expand::task_bar`]): while the frame reaches past the
+//!    canvas, its button, prompt and Generate; while it generates, the progress and Cancel; with
+//!    variants, ‹ n/m › and Generate for three more;
 //! 3. the preset list: the options bar's own (`crop_ui::bar::preset_list`), so the two stay in sync;
 //! 4. Straighten: the options bar's Straighten button;
 //! 5. the ⋯ menu (the bar's);
-//! 6. while a crop is pending ([`crop_ui::pending`]): Cancel and Done, which the options bar's
-//!    cancel and commit buttons do.
+//! 6. with generated variants: Cancel (drops them) and Apply; otherwise, while a crop is pending
+//!    ([`crop_ui::pending`]): Cancel and Done, which the options bar's cancel and commit buttons do.
 //!
 //! Shown while the Crop tool shows a frame on the active document, Window › Contextual Task Bar
 //! is ticked and no dialog is open.
@@ -52,7 +53,7 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, area: egui::Rect) -> boo
     // The body borrows `app`, so the place lives in a local while the bar is shown.
     let mut place = app.ui.panels.task_bar;
     let output = TaskBar::new(label(tl!("Contextual Task Bar")), &corners, Bind::bound(&mut place)).show(ui, area, |ui, cx| {
-        // Generative Expand (#41) goes here, before the preset list.
+        crate::generative_expand::task_bar(app, ui);
         crop_ui::bar::preset_list(app, ui);
         let armed = app.canvas_tools.crop.tool.straighten_armed();
         let straighten =
@@ -61,7 +62,9 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, area: egui::Rect) -> boo
             crop_ui::toggle_straighten(app);
         }
         cx.more_menu(ui);
-        if crop_ui::pending(app) {
+        if crate::generative_expand::owns_commit(app) {
+            crate::generative_expand::commit_buttons(app, ui);
+        } else if crop_ui::pending(app) {
             if Button::new(label(tl!("Cancel"))).show(ui).clicked() {
                 crop_ui::discard(app);
             }

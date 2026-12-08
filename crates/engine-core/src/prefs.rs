@@ -1151,6 +1151,9 @@ pub struct PlugIns {
     pub show_extension_panels: bool,
     pub allow_scripts_to_connect: bool,
     pub generator_enabled: bool,
+    /// The image generator Generative Expand sends the crop to (the image-generator panel's address); empty uses
+    /// the default.
+    pub image_generator_address: String,
 }
 
 impl Default for PlugIns {
@@ -1161,6 +1164,7 @@ impl Default for PlugIns {
             show_extension_panels: true,
             allow_scripts_to_connect: false,
             generator_enabled: false,
+            image_generator_address: "http://127.0.0.1:3002".into(),
         }
     }
 }

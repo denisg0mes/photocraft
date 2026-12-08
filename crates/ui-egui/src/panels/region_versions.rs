@@ -51,7 +51,13 @@ pub(crate) fn show_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: &str) {
 pub(crate) fn options_bar(app: &PhotocraftApp) -> u64 {
     let sessions =
         (crate::transform_tool::bar_key(app), crate::puppet_ui::bar_key(app), crate::perspective_ui::bar_key(app), crate::crop_ui::bar::bar_key(app));
-    let shown = (app.ui.tool_options.revision(), super::options_bar::edit_key(app), text_target(app), crate::type_tool::families_key());
+    let shown = (
+        app.ui.tool_options.revision(),
+        super::options_bar::edit_key(app),
+        text_target(app),
+        crate::type_tool::families_key(),
+        crate::generative_expand::bar_key(app),
+    );
     // A canvas gesture's start and end change what the bar enables (the symmetry menu's Transform entry), and ⇧ held
     // over the canvas the mode a marquee shows (#18124): a key held there is no input to the bar. The Selection
     // Brush's Enter asks the bar's Opacity field to take the keyboard (#20341).
@@ -357,6 +363,7 @@ pub(crate) fn canvas(app: &PhotocraftApp) -> u64 {
         crate::color_range_ui::canvas_key(app),
         crate::prefs_ui::overlay_preview_key(app),
         crate::filter_dialog::convert_profile_previewing(app),
+        crate::generative_expand::canvas_key(app),
     );
     let opening: Vec<_> = crate::jobs_ui::open_tabs(app).into_iter().map(|(job, _, fraction)| (job, fraction.map(f32::to_bits))).collect();
     let display = crate::monitor_status::view_display(app, app.ctx());

@@ -7098,6 +7098,7 @@ dependencies = [
  "tempfile",
  "toml",
  "unicode-normalization",
+ "ureq",
  "web-time",
  "winsafe",
  "x11rb",

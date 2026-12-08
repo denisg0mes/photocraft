@@ -467,6 +467,9 @@ pub fn blocks(app: &PhotocraftApp, id: &str) -> bool {
 /// Redo, Toggle Last State, Search; Image › Crop; the View menu but Proof Setup, Pixel Aspect Ratio (Correction), 32-bit
 /// Preview Options, Flip Horizontal and Screen Mode; the Window menu but Workspace and Adjustments; Help but System Info.
 pub(crate) fn available_while_pending(id: &str) -> bool {
+    if crate::generative_expand::available_while_cropping(id) {
+        return true;
+    }
     if id.starts_with("workspace.") {
         return false;
     }

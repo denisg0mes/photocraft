@@ -269,7 +269,10 @@ fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         return;
     }
     match tool {
-        Tool::Crop => crate::crop_ui::bar::bar(app, ui),
+        Tool::Crop => {
+            crate::crop_ui::bar::bar(app, ui);
+            crate::generative_expand::options(app, ui);
+        }
         Tool::PerspectiveCrop => crate::perspective_crop_ui::options(app, ui),
         Tool::Gradient => crate::gradient_ui::bar(app, ui),
         tool if is_type_tool(tool) => crate::type_tool::options_bar(app, ui),

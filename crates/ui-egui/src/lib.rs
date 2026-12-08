@@ -281,6 +281,7 @@ pub use tools::direct_select;
 pub use tools::eraser_ui;
 pub use tools::eyedropper_ui;
 pub use tools::frame_tool;
+pub use tools::generative_expand;
 pub use tools::gradient_ui;
 pub use tools::magnetic_lasso_ui;
 pub use tools::move_box;
@@ -731,6 +732,7 @@ pub struct PhotocraftApp {
     /// Preferences, autosave and snapping runtime state (see `prefs_ui`, `snap_ui`).
     pub(crate) prefs_rt: prefs_ui::Runtime,
     pub(crate) updates_rt: updates_ui::Runtime,
+    pub(crate) generative_rt: generative_expand::Runtime,
     /// Close, Revert or Exit parked behind the unsaved-changes prompt (see `discard_ui`).
     pub(crate) discard: Option<discard_ui::Prompt>,
     /// A save parked behind a format's options prompt (TIFF, Targa, JPEG, DDS), run when the
