@@ -173,7 +173,7 @@ fn a_frame_inside_the_canvas_is_not_offered() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_generator_that_does_not_answer_fails_with_its_address() {
-    let mut app = app(Arc::new(super::generator::ImageGenerator::new("http://127.0.0.1:9")));
+    let mut app = app(Arc::new(crate::image_generator::ImageGenerator::new("http://127.0.0.1:9")));
     frame(&mut app, -10.0, 0.0, 40.0, 20.0);
     command(&mut app, GENERATE, json!({})).unwrap();
     let status = settle(&mut app);
@@ -185,7 +185,7 @@ fn a_generator_that_does_not_answer_fails_with_its_address() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn the_upload_is_a_multipart_form_the_generator_reads() {
-    let (content_type, body) = super::generator::multipart(&[("workflow", b"expand-image", None), ("image__source", b"\x89PNG", Some("source.png"))]);
+    let (content_type, body) = crate::image_generator::multipart(&[("workflow", b"expand-image", None), ("image__source", b"\x89PNG", Some("source.png"))]);
     let boundary = content_type.strip_prefix("multipart/form-data; boundary=").unwrap();
     let text = String::from_utf8_lossy(&body);
     assert!(text.starts_with(&format!("--{boundary}\r\nContent-Disposition: form-data; name=\"workflow\"\r\n\r\nexpand-image\r\n")));

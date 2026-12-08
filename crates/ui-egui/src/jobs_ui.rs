@@ -733,6 +733,11 @@ fn on_event(app: &mut PhotocraftApp, ctx: &egui::Context, e: JobEvent) {
             app.ui.status_error = false;
             crate::dialogs::batch_result(app, result);
         }
+        JobOutcome::Done(ref result) if crate::image_generator::ASKING_COMMANDS.contains(&e.command.as_str()) => {
+            app.sync_views();
+            app.ui.status = crate::image_generator::job_status(&e.command, result).unwrap_or(e.label);
+            app.ui.status_error = false;
+        }
         JobOutcome::Done(_) => {
             app.sync_views();
             app.ui.status = e.label;

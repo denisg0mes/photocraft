@@ -34,9 +34,7 @@ use crate::PhotocraftApp;
 use crate::crop_ui;
 use crate::state::Tool;
 
-mod generator;
-
-pub(crate) use generator::{DEFAULT_ADDRESS, ExpandJob, Generator, Report, Stage};
+pub(crate) use crate::image_generator::{DEFAULT_ADDRESS, ExpandJob, Generator, Report, Stage};
 
 pub(crate) const GENERATE: &str = "crop.generativeExpand.generate";
 pub(crate) const SELECT: &str = "crop.generativeExpand.select";
@@ -300,7 +298,7 @@ fn fresh_seed() -> u32 {
 fn default_generator(app: &PhotocraftApp) -> Result<Arc<dyn Generator>, String> {
     let address = app.session.prefs().plug_ins.image_generator_address.trim().to_string();
     let address = if address.is_empty() { DEFAULT_ADDRESS.to_string() } else { address };
-    Ok(Arc::new(generator::ImageGenerator::new(&address)))
+    Ok(Arc::new(crate::image_generator::ImageGenerator::new(&address)))
 }
 
 #[cfg(target_arch = "wasm32")]

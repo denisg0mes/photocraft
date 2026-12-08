@@ -120,6 +120,7 @@ pub use cmd::history_options_cmds;
 pub use cmd::history_select_cmds;
 pub use cmd::history_source_cmds;
 pub use cmd::image_cmds;
+pub use cmd::image_models;
 pub use cmd::layer_copy_cmds;
 pub use cmd::layer_label_cmds;
 pub use cmd::layer_list_cmds;
@@ -297,6 +298,10 @@ pub struct Session {
     /// `None` when there is no automation policy to keep (headless sessions gate everything
     /// with `authorize`).
     pub automation_gate: Option<fn(&str, &serde_json::Value) -> Result<()>>,
+    /// The models Remove Background and the Remove tool ask before their own methods
+    /// ([`image_models::ImageModels`]): the desktop app installs its image generator here. `None` keeps the
+    /// commands to their own methods.
+    pub image_models: Option<Arc<dyn image_models::ImageModels>>,
     /// Background jobs (see [`jobs`]).
     jobs: jobs::Jobs,
     /// The installed crates' session slots ([`Session::slot_or_default`]).

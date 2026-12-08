@@ -81,6 +81,7 @@ pub mod history_options_cmds;
 pub mod history_select_cmds;
 pub mod history_source_cmds;
 pub mod image_cmds;
+pub mod image_models;
 pub mod layer_copy_cmds;
 #[cfg(test)]
 mod layer_duplicate_multi_history_tests;

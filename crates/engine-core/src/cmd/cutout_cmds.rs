@@ -2,6 +2,10 @@
 //! Select Subject with a light edge refinement, turned into a layer mask, in one history step.
 //! Like Photoshop it is non-destructive (the pixels stay; the mask hides the background), turns
 //! the Background layer into a normal layer first and has no menu item.
+//!
+//! With [`ImageModels`] on the session (the desktop app's image generator) the subject comes from
+//! that model instead, and Select Subject is the fallback when the model can't answer; the result
+//! says which one ran (`method`) and why the model was passed over (`generatorError`).
 
 use photocraft_algo::matting::{self, RefineParams};
 use photocraft_algo::segment::{Region, Sampler, subject};
@@ -11,6 +15,7 @@ use photocraft_raster::{Cancelled, Interrupt};
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, layer_param};
+use crate::image_models::{self, ImageModels};
 use crate::smartselect_cmds::with_doc_sampler;
 use crate::{EngineError, Result, Session};
 
@@ -116,14 +121,31 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let canvas = doc.bounds();
     let area = subject_area(layer, canvas, sample_all);
     let view_before = crate::channel_cmds::view_before_step(s);
+    let models = s.image_models.clone();
+    let address = s.prefs().plug_ins.image_generator_address.trim().to_string();
     crate::jobs::edit_job_then(
         s,
         "Remove Background",
         move |doc, _, ctx| {
-            // Cancel reaches the min cuts inside Select Subject, so Esc doesn't wait for them.
-            let found = ctx
-                .stage(0.1, 0.6, "Finding subject", |ctl| with_doc_sampler(doc, Some(id), sample_all, |smp, doc| find_subject(doc, id, smp, area, canvas, ctl)))
-                .map_err(|_| EngineError::Cancelled)?;
+            let mut generator_error = None;
+            let mut from_model = None;
+            if let Some(models) = &models {
+                match model_subject(doc, id, sample_all, area, models.as_ref(), &address, ctx) {
+                    Ok(found) => from_model = Some(found),
+                    Err(ModelFailure::Cancelled) => return Err(EngineError::Cancelled),
+                    Err(ModelFailure::Failed(reason)) => generator_error = Some(reason),
+                }
+            }
+            let method = if from_model.is_some() { "generator" } else { "classic" };
+            let found = match from_model {
+                Some(found) => found.map(|region| (region, true)),
+                // Cancel reaches the min cuts inside Select Subject, so Esc doesn't wait for them.
+                None => ctx
+                    .stage(0.1, 0.6, "Finding subject", |ctl| {
+                        with_doc_sampler(doc, Some(id), sample_all, |smp, doc| find_subject(doc, id, smp, area, canvas, ctl))
+                    })
+                    .map_err(|_| EngineError::Cancelled)?,
+            };
             let (region, exact) = found.ok_or_else(|| EngineError::Other("no subject found".into()))?;
             let mut surface = matting::region_surface(&region);
             if ctx.cancelled() {
@@ -143,13 +165,47 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.mask = Some(mask);
             doc.selection = None;
             let b = surface.content_bounds();
-            Ok([b.x0, b.y0, b.width() as i32, b.height() as i32])
+            Ok(([b.x0, b.y0, b.width() as i32, b.height() as i32], method, generator_error))
         },
-        move |s, bounds| {
+        move |s, (bounds, method, generator_error)| {
             target_new_mask(s, id, view_before);
-            Ok(json!({ "layer": id.0, "bounds": bounds }))
+            let mut reply = json!({ "layer": id.0, "bounds": bounds, "method": method });
+            if let Some(reason) = generator_error {
+                reply["generatorError"] = json!(reason);
+            }
+            Ok(reply)
         },
     )
+}
+
+enum ModelFailure {
+    Cancelled,
+    Failed(String),
+}
+
+/// The subject `models` see in `area` of the layer (or of the composite with `sample_all`), mapped onto the area's
+/// pixel grid; `Ok(None)` when it found none. Its matte is soft already, so it is not refined.
+fn model_subject(
+    doc: &Document,
+    id: LayerId,
+    sample_all: bool,
+    area: Rect,
+    models: &dyn ImageModels,
+    address: &str,
+    ctx: &crate::jobs::JobCtx,
+) -> std::result::Result<Option<Region>, ModelFailure> {
+    ctx.progress(0.05, "Sending the image to the image generator");
+    let picture = with_doc_sampler(doc, Some(id), sample_all, |smp, _| image_models::picture(smp, area)).map_err(ModelFailure::Failed)?;
+    if ctx.cancelled() {
+        return Err(ModelFailure::Cancelled);
+    }
+    ctx.progress(0.1, "Finding subject with the image generator");
+    let answer = models.subject_mask(address, &picture, &|| ctx.cancelled());
+    if ctx.cancelled() {
+        return Err(ModelFailure::Cancelled);
+    }
+    ctx.progress(0.6, "Masking subject");
+    image_models::region_of(&answer.map_err(ModelFailure::Failed)?, area).map_err(ModelFailure::Failed)
 }
 
 /// The new mask becomes the edit target, as after Add Layer Mask (#19673): the next brush stroke
@@ -168,7 +224,7 @@ pub fn specs() -> Vec<CommandSpec> {
         label: "Remove Background",
         menu: &[],
         shortcut: None,
-        params: r##"{"layer":id?,"sampleAllLayers":bool=false,"refine":bool=true} → {layer,bounds} (adds a layer mask from Select Subject; the Background becomes a normal layer)"##,
+        params: r##"{"layer":id?,"sampleAllLayers":bool=false,"refine":bool=true} → {layer,bounds,method,generatorError?} (adds a layer mask from the session's image models, else Select Subject (`method` generator / classic); the Background becomes a normal layer)"##,
         enabled,
         run,
         journal: true,
@@ -429,3 +485,7 @@ mod tests {
 #[cfg(test)]
 #[path = "remove_background_transparent_layer_tests.rs"]
 mod remove_background_transparent_layer_tests;
+
+#[cfg(test)]
+#[path = "remove_background_finder_tests.rs"]
+mod remove_background_finder_tests;
