@@ -694,3 +694,6 @@ pub(crate) fn available_while_cropping(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod close_key_tests;
