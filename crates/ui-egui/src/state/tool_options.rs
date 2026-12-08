@@ -197,6 +197,10 @@ pub struct ToolOptions {
     /// Remove tool: each stroke is filled when released (Photoshop's default). Off, the strokes
     /// collect as a tint on the canvas and ↩ applies them together (Esc drops them).
     pub remove_after_each_stroke: bool,
+    /// Remove tool: the options bar's Mode, `paint.remove`'s `mode`: `"auto"` (the default, as in Photoshop),
+    /// `"generative"` (Generative AI on) or `"classic"` (Generative AI off). Our build's image generator does the
+    /// generative removal.
+    pub remove_mode: String,
     /// Remove tool (#12543): the options bar's Subtract from brushed area is picked instead of Add to
     /// brushed area. Off (the default, and what Reset Tool restores) a waiting stroke adds its
     /// footprint to the pending area; on, or with Alt held during the drag, it takes its footprint out.
@@ -771,6 +775,7 @@ impl Default for ToolOptions {
             object_show_all_objects: false,
             remove_new_layer: false,
             remove_after_each_stroke: true,
+            remove_mode: "auto".into(),
             remove_subtract: false,
             selection_brush_subtract: false,
             selection_brush_overlay: SelectionOverlayColor::Magenta,

@@ -465,7 +465,7 @@ pub(crate) fn settle_selection_brush_mode(app: &mut PhotocraftApp) {
 /// `paint.remove` params from the options bar (without the strokes). A Smart Object is never
 /// painted into: its fill always goes to a new layer above it (#12555).
 fn remove_params(o: &crate::state::ToolOptions, composite: bool, smart_object: bool) -> Value {
-    json!({"sampleAllLayers": o.sample_all.remove, "newLayer": (o.remove_new_layer || smart_object) && composite})
+    json!({"sampleAllLayers": o.sample_all.remove, "newLayer": (o.remove_new_layer || smart_object) && composite, "mode": o.remove_mode})
 }
 
 /// Whether the Remove tool's stroke lands on a Smart Object layer, which keeps its own pixels while
@@ -1108,6 +1108,10 @@ mod quick_selection_mode_tests;
 #[cfg(test)]
 #[path = "remove_subtract_mode_tests.rs"]
 mod remove_subtract_mode_tests;
+
+#[cfg(test)]
+#[path = "remove_generative_mode_tests.rs"]
+mod remove_generative_mode_tests;
 
 #[cfg(test)]
 #[path = "../spot_healing_alt_click_tests.rs"]

@@ -17,6 +17,12 @@
 //! target stays as it was (Photoshop's *Create a new layer*; with Sample All Layers it fills from the
 //! composite). A Smart Object layer is never painted into: its fill goes to a new layer above it, with
 //! the option on or off, and the smart object keeps its content (#12555).
+//!
+//! `mode` is Photoshop's Mode in the Remove tool's options bar: `"classic"` (Generative AI off, the default here)
+//! fills by patch completion; `"generative"` (Generative AI on) asks the session's image models
+//! ([`photocraft_engine_core::image_models::ImageModels::remove_object`], the image generator in our build) and
+//! fails when they can't answer; `"auto"` asks them and falls back to patch completion. The reply says which ran
+//! (`method`) and why the models were passed over (`generatorError`).
 
 use super::content_aware_move::{Target, replace};
 use super::patch::coverage;
@@ -70,6 +76,28 @@ struct Plan {
     /// The target is a Smart Object with pixels to sample: its own content is only read, so
     /// `new_layer` is on whatever the options bar says (#12555).
     smart: bool,
+    mode: Mode,
+}
+
+/// The Remove tool's Mode: how the hole is filled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// The image models when they answer, else patch completion.
+    Auto,
+    /// The image models only.
+    Generative,
+    /// Patch completion only.
+    Classic,
+}
+
+fn mode(p: &Value) -> Result<Mode> {
+    match p.get("mode") {
+        None | Some(Value::Null) => Ok(Mode::Classic),
+        Some(Value::String(m)) if m == "auto" => Ok(Mode::Auto),
+        Some(Value::String(m)) if m == "generative" => Ok(Mode::Generative),
+        Some(Value::String(m)) if m == "classic" => Ok(Mode::Classic),
+        Some(v) => Err(bad(CMD, format!("\"mode\" is \"auto\", \"generative\" or \"classic\", not {v}"))),
+    }
 }
 
 /// The layer the stroke addresses, when it is a Smart Object whose rendered pixels can be sampled.
@@ -180,7 +208,8 @@ fn plan(s: &Session, p: &Value) -> Result<Plan> {
     // painted into, so its fill goes to a new layer above it whatever the option says (#12555).
     let smart = targets_pixels(p) && smart_object(&d.doc, id);
     let new_layer = (flag(p, "newLayer", false) || smart) && targets_pixels(p);
-    Ok(Plan { id, strokes, subtracts, window, close_loops, all_layers, new_layer, smart })
+    let mode = mode(p)?;
+    Ok(Plan { id, strokes, subtracts, window, close_loops, all_layers, new_layer, smart, mode })
 }
 
 /// The footprints of `strokes` over `win`, in `m` (the window's rows are `w` pixels wide): every
@@ -208,7 +237,11 @@ fn stamp_footprints(win: &Rect, w: usize, strokes: &[Stroke], m: &mut [bool]) ->
 /// area has grown, so no grown edge reaches into them and their pixels stay as they were. Empty
 /// when nothing would change.
 fn hole(plan: &Plan, sel: Option<&Surface>) -> Result<Vec<bool>> {
-    let win = plan.window;
+    hole_over(plan, plan.window, sel)
+}
+
+/// [`hole`] over `win` instead of the plan's window.
+fn hole_over(plan: &Plan, win: Rect, sel: Option<&Surface>) -> Result<Vec<bool>> {
     let (w, h) = (win.width() as usize, win.height() as usize);
     let mut m = vec![false; w * h];
     stamp_footprints(&win, w, &plan.strokes, &mut m)?;
@@ -243,23 +276,7 @@ fn run_remove(doc: &mut Document, plan: &Plan, p: &Value, ctx: &crate::jobs::Job
     }
     ctx.check()?;
     let win = plan.window;
-    let (img, fmt) = {
-        // The sample comes from the layer the stroke addresses. A Smart Object has no writable
-        // surface, so its rendered pixels are read instead; the locks that keep a stroke off a
-        // Smart Object are the ones that keep it off a pixel layer (#12555).
-        let surf = if plan.smart {
-            if let Some(id) = plan.id {
-                crate::commands::check_pixels_unlocked(doc, id)?;
-            }
-            crate::channel_cmds::read_target_surface(doc, plan.id, p)?
-        } else {
-            let (surf, _) = crate::channel_cmds::target_surface(doc, plan.id, p)?;
-            surf
-        };
-        let fmt = surf.format();
-        let img = if plan.all_layers { composite_region(doc, None, SampleLayers::All, win, fmt) } else { Region::read(surf, win) };
-        (img, fmt)
-    };
+    let (img, fmt) = sample(doc, plan, p, win)?;
     // A no-op without the fill or a history step, as the other retouch tools on an empty layer.
     if !plan.all_layers && alpha_index(&fmt).is_some_and(|a| img.data.chunks_exact(img.ch).all(|px| px.get(a).is_none_or(|v| *v <= 0.0))) {
         return Ok(None);
@@ -271,6 +288,25 @@ fn run_remove(doc: &mut Document, plan: &Plan, p: &Value, ctx: &crate::jobs::Job
     // The fill's seam blending can step slightly past the storable range.
     clamp_samples(&fmt, &mut data);
     Ok(Some((Region { rect: win, ch: img.ch, data }, hole)))
+}
+
+/// The pixels the fill works from over `win`, and their format. The sample comes from the layer the stroke
+/// addresses (or the composite with Sample All Layers). A Smart Object has no writable surface, so its rendered
+/// pixels are read instead; the locks that keep a stroke off a Smart Object are the ones that keep it off a pixel
+/// layer (#12555).
+fn sample(doc: &mut Document, plan: &Plan, p: &Value, win: Rect) -> Result<(Region, PixelFormat)> {
+    let surf = if plan.smart {
+        if let Some(id) = plan.id {
+            crate::commands::check_pixels_unlocked(doc, id)?;
+        }
+        crate::channel_cmds::read_target_surface(doc, plan.id, p)?
+    } else {
+        let (surf, _) = crate::channel_cmds::target_surface(doc, plan.id, p)?;
+        surf
+    };
+    let fmt = surf.format();
+    let img = if plan.all_layers { composite_region(doc, None, SampleLayers::All, win, fmt) } else { Region::read(surf, win) };
+    Ok((img, fmt))
 }
 
 /// The fill on a new layer above `id`: the hole's pixels (opaque where the source had no alpha),
@@ -318,6 +354,8 @@ pub(super) fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     let id = plan.id;
     let new_layer = plan.new_layer;
     let smart = plan.smart;
+    let models = s.image_models.clone();
+    let address = s.prefs().plug_ins.image_generator_address.trim().to_string();
     crate::jobs::run(
         s,
         label,
@@ -327,34 +365,61 @@ pub(super) fn remove(s: &mut Session, p: &Value) -> Result<Value> {
             move |ctx| {
                 ctx.progress(0.0, label);
                 let mut work = (*doc).clone();
-                run_remove(&mut work, &plan, &p, ctx, label)
+                let mut generator_error = None;
+                if plan.mode != Mode::Classic {
+                    let asked = match &models {
+                        Some(models) => generative::remove(&mut work, &plan, &p, ctx, models.as_ref(), &address),
+                        None => Err(generative::Failure::Unavailable("no image generator is installed".into())),
+                    };
+                    match asked {
+                        Ok(filled) => return Ok((filled, "generator", None)),
+                        Err(generative::Failure::Cancelled) => return Err(EngineError::Cancelled),
+                        Err(generative::Failure::Unavailable(reason)) if plan.mode == Mode::Auto => generator_error = Some(reason),
+                        Err(generative::Failure::Unavailable(reason)) => return Err(EngineError::Other(reason)),
+                    }
+                }
+                run_remove(&mut work, &plan, &p, ctx, label).map(|filled| (filled, "classic", generator_error))
             }
         },
-        move |s, filled| {
+        move |s, (filled, method, generator_error)| {
             let Some((out, hole)) = filled else { return Ok(json!({"changed": false})) };
-            if new_layer {
-                let (damage, nid) = s.edit(HISTORY, |doc, active| {
-                    let r = fill_to_new_layer(doc, id, &out, &hole)?;
-                    *active = Some(r.1);
-                    Ok(r)
-                })?;
-                s.hint_damage(damage);
-                // The caller runs this as a job, so the result is the only place the interface can
-                // learn what landed: `smartObject` says the new layer holds a Smart Object's edits
-                // and the smart object itself was left alone (#12555).
-                let edits = if smart {
-                    json!({ "damage": damage_json(damage), "layer": nid.0, "smartObject": true })
-                } else {
-                    json!({ "damage": damage_json(damage), "layer": nid.0 })
-                };
-                return Ok(edits);
+            let mut reply = finish(s, id, new_layer, smart, &p, &out, &hole)?;
+            reply["method"] = json!(method);
+            if let Some(reason) = generator_error {
+                reply["generatorError"] = json!(reason);
             }
-            let damage = s.edit(HISTORY, |doc, _| replace(doc, Target { id, all_layers: false }, &p, &out, &hole))?;
-            s.hint_damage(damage);
-            Ok(json!({ "damage": damage_json(damage) }))
+            Ok(reply)
         },
     )
 }
+
+/// Puts an applied removal in history: the fill on a new layer above the target, or into the target where the
+/// hole is.
+fn finish(s: &mut Session, id: Option<LayerId>, new_layer: bool, smart: bool, p: &Value, out: &Region, hole: &[bool]) -> Result<Value> {
+    if new_layer {
+        let (damage, nid) = s.edit(HISTORY, |doc, active| {
+            let r = fill_to_new_layer(doc, id, out, hole)?;
+            *active = Some(r.1);
+            Ok(r)
+        })?;
+        s.hint_damage(damage);
+        // The caller runs this as a job, so the result is the only place the interface can
+        // learn what landed: `smartObject` says the new layer holds a Smart Object's edits
+        // and the smart object itself was left alone (#12555).
+        let edits = if smart {
+            json!({ "damage": damage_json(damage), "layer": nid.0, "smartObject": true })
+        } else {
+            json!({ "damage": damage_json(damage), "layer": nid.0 })
+        };
+        return Ok(edits);
+    }
+    let damage = s.edit(HISTORY, |doc, _| replace(doc, Target { id, all_layers: false }, p, out, hole))?;
+    s.hint_damage(damage);
+    Ok(json!({ "damage": damage_json(damage) }))
+}
+
+#[path = "remove_generative.rs"]
+mod generative;
 
 #[cfg(test)]
 #[path = "remove_new_layer_name_tests.rs"]
@@ -367,3 +432,7 @@ mod remove_smart_object_tests;
 #[cfg(test)]
 #[path = "remove_subtract_grow_tests.rs"]
 mod remove_subtract_grow_tests;
+
+#[cfg(test)]
+#[path = "remove_generative_tests.rs"]
+mod remove_generative_tests;

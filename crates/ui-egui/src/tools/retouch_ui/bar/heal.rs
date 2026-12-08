@@ -84,6 +84,17 @@ pub(super) fn remove(ui: &mut egui::Ui, app: &mut PhotocraftApp) -> Option<Range
     ];
     Segmented::new(tl!("Brushed area").to_owned(), bind_tracked!(app.ui.tool_options => remove_subtract), &modes).show(ui);
     Divider::vertical().show(ui);
+    // Photoshop's Mode (Auto / Generative AI on / Generative AI off); our build's image generator does the
+    // generative removal, Auto falls back to the built-in fill when the generator doesn't answer.
+    let generative = string_entries(&[("auto", tl!("Auto")), ("generative", tl!("Generative AI on")), ("classic", tl!("Generative AI off"))]);
+    choose(
+        ui,
+        tl!("Mode"),
+        bind_tracked!(app.ui.tool_options => remove_mode),
+        &generative,
+        true,
+        Some(tl!("Remove with generative AI or with the built-in fill")),
+    );
     let (sample_all, after_each, new_layer) = bind_tracked!(app.ui.tool_options => sample_all.remove, remove_after_each_stroke, remove_new_layer);
     // The reference's options bar, in its order and words (#12546).
     check(ui, tl!("Sample all layers"), sample_all, true, Some(tl!("Sample content from all visible layers")));
