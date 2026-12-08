@@ -516,6 +516,8 @@ pub struct PhotocraftApp {
     pub(crate) color_targets: HashMap<craft::ui::dialog::DialogId, color_picker_ui::PickTarget>,
     /// Colours a Color Picker answered with OK, waiting for their owner: (dialog, field, colour).
     pub(crate) color_answers: Vec<(craft::ui::dialog::DialogId, String, craft::theme::Srgba)>,
+    /// The operating system's colour dialogs open in place of a Color Picker (`system_color_picker`).
+    pub(crate) system_picks: dialogs::system_color_picker::SystemPicks,
     /// The screen-colour pick in progress (`screen_picker`).
     pub(crate) screen_pick: craft::color_ui::ui::ScreenPick,
     /// Select and Mask / Content-Aware Fill / Liquify / Gallery / Vanishing Point sessions.
@@ -825,6 +827,8 @@ mod paint_bucket_options_fields_tests;
 #[cfg(test)]
 mod panel_layers_missing_font_badge_tests;
 #[cfg(test)]
+mod patch_click_deselects_tests;
+#[cfg(test)]
 mod patch_rasterize_prompt_tests;
 #[cfg(test)]
 mod patch_shift_constrain_tests;
@@ -922,6 +926,8 @@ mod navigator_gpu_tests;
 
 #[cfg(test)]
 mod color_picker_drag_tests;
+#[cfg(test)]
+mod color_picker_position_memory_tests;
 #[cfg(test)]
 mod color_swatch_tests;
 #[cfg(test)]
@@ -1086,6 +1092,9 @@ mod smart_filter_rows_tests;
 
 #[cfg(test)]
 mod blur_pins_tests;
+
+#[cfg(test)]
+mod blur_pins_click_tests;
 
 #[cfg(test)]
 mod filter_preview_locator_tests;
@@ -1282,6 +1291,8 @@ mod window_options_toggle_tests;
 #[cfg(test)]
 mod zoom_keys_floating_active_document_tests;
 #[cfg(test)]
+mod zoom_min_toggle_tests;
+#[cfg(test)]
 mod zoom_mode_tests;
 
 #[cfg(test)]
@@ -1304,6 +1315,12 @@ mod place_visible_centre_tests;
 
 #[cfg(test)]
 mod screen_mode_tab_standard_tests;
+
+#[cfg(test)]
+mod screen_mode_shift_tab_full_screen_tests;
+
+#[cfg(test)]
+mod screen_mode_tab_reveal_layout_tests;
 
 #[cfg(test)]
 mod file_info_categories_tests;
