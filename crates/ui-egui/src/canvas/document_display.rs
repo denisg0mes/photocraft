@@ -361,6 +361,9 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
         // The Levels clipping display, over the picture and under the controls: it joins the canvas's picture slot
         // after the picture.
         let clipping = if primary { crate::levels_clipping::shapes(app, ctx, &space.view, idx) } else { Vec::new() };
+        // The chosen Generative Expand variant, over the picture and under the crop frame, until Apply or Cancel.
+        let expand_preview =
+            if primary && app.session.active_index() == Some(idx) { crate::generative_expand::preview(app, ctx, &space.view) } else { Vec::new() };
         // Color Range's Selection Preview: the dialog's proxy mask, drawn by the selection overlay without ants.
         if let Some(preview) = crate::color_range_ui::selection_preview(app, ctx) {
             SelectionOverlay::new(format!("{label} Selection Preview"), &*preview.mask)
@@ -470,6 +473,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
         // The moving pixels over the document, which hides the layer they come from, and under the controls.
         space.paint_picture(ctx, transform_picture);
         space.paint_picture(ctx, clipping);
+        space.paint_picture(ctx, expand_preview);
         // Layer Edges is above the picture and below the guides and selection controls.
         if let Some(edges) = super::transform_controls::layer_edges(app, idx) {
             space.paint_picture(ctx, layer_edge_shapes(&space.view, ppp, &edges));

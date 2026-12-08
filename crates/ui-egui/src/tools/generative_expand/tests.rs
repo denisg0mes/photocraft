@@ -192,3 +192,42 @@ fn the_upload_is_a_multipart_form_the_generator_reads() {
     assert!(text.contains("name=\"image__source\"; filename=\"source.png\"\r\nContent-Type: image/png\r\n\r\n"));
     assert!(text.ends_with(&format!("--{boundary}--\r\n")));
 }
+
+/// The key of the variant the canvas drew over the frame in the last pass, if any.
+fn drawn_preview(app: &mut PhotocraftApp) -> Option<u64> {
+    crate::canvas::testing::frame(app);
+    app.generative_rt.preview.as_ref().map(|(key, _)| *key)
+}
+
+#[test]
+fn the_chosen_variant_shows_on_the_canvas_and_the_document_waits_for_apply() {
+    let mut app = app(FakeGenerator::new(1));
+    frame(&mut app, -10.0, 0.0, 40.0, 20.0);
+    crate::canvas::testing::frame(&mut app);
+    let before = app.session.active().unwrap().revision;
+    command(&mut app, GENERATE, json!({})).unwrap();
+    settle(&mut app);
+    let keys: Vec<u64> = match &app.generative_rt.phase {
+        super::Phase::Ready(r) => r.variants.iter().map(|v| v.key).collect(),
+        _ => panic!("the variants are ready"),
+    };
+    assert_eq!(drawn_preview(&mut app), Some(keys[0]), "the first variant shows as soon as the variants arrive");
+    command(&mut app, NEXT, json!({})).unwrap();
+    assert_eq!(drawn_preview(&mut app), Some(keys[1]), "the arrow shows the next variant");
+    command(&mut app, super::SELECT, json!({"index": 2})).unwrap();
+    assert_eq!(drawn_preview(&mut app), Some(keys[2]), "a thumbnail shows its variant");
+    let st = app.session.active().unwrap();
+    assert_eq!(st.revision, before, "showing a variant does not edit the document");
+    assert_eq!((st.doc.size.width, st.doc.layers.len()), (40, 1));
+    assert_eq!(st.history.undo_label(), None, "and adds no history step");
+
+    command(&mut app, CANCEL, json!({})).unwrap();
+    assert_eq!(drawn_preview(&mut app), None, "Cancel takes the preview away");
+
+    command(&mut app, GENERATE, json!({})).unwrap();
+    settle(&mut app);
+    assert!(drawn_preview(&mut app).is_some());
+    command(&mut app, APPLY, json!({})).unwrap();
+    assert_eq!(drawn_preview(&mut app), None, "after Apply the variant is a layer, not a preview");
+    assert_eq!(app.session.active().unwrap().doc.layers.len(), 2);
+}

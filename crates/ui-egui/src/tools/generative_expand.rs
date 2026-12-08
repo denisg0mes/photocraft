@@ -15,7 +15,8 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
-use craft::behavior::IconId;
+use craft::behavior::kurbo::Point;
+use craft::behavior::{CanvasView, IconId};
 use craft::draw::ui::crop::CropEvent;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::contract::{Bind, Props as _, Show as _};
@@ -166,11 +167,12 @@ pub(crate) struct Runtime {
     prompt: String,
     phase: Phase,
     pub(crate) generator: Option<Arc<dyn Generator>>,
+    preview: Option<(u64, egui::TextureHandle)>,
 }
 
 impl Default for Runtime {
     fn default() -> Self {
-        Runtime { fill: true, prompt_open: false, prompt: String::new(), phase: Phase::Idle, generator: None }
+        Runtime { fill: true, prompt_open: false, prompt: String::new(), phase: Phase::Idle, generator: None, preview: None }
     }
 }
 
@@ -620,6 +622,50 @@ pub(crate) fn variants_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, area: e
         let ctx = ui.ctx().clone();
         run(app, &ctx, SELECT, json!({"index": index}));
     }
+}
+
+/// The variant the canvas shows over the frame and where: the chosen one while the variants are ready.
+pub(crate) fn previewed(app: &PhotocraftApp) -> Option<(&Variant, Frame)> {
+    match &app.generative_rt.phase {
+        Phase::Ready(r) => r.variants.get(r.chosen).map(|v| (v, r.plan.frame)),
+        _ => None,
+    }
+}
+
+/// The chosen variant drawn over the frame on the canvas ([`previewed`]), so the user sees what Apply will add: a
+/// picture only, the document and its history stay as they are until Apply. Its pixels the generator kept from the
+/// original are transparent, so the image shows through there. The texture is made once per variant, scaled down
+/// when it is larger than the GPU takes.
+pub(crate) fn preview(app: &mut PhotocraftApp, ctx: &egui::Context, view: &CanvasView) -> Vec<egui::Shape> {
+    let Some((variant, frame)) = previewed(app).map(|(v, f)| (v.clone(), f)) else {
+        app.generative_rt.preview = None;
+        return Vec::new();
+    };
+    if app.generative_rt.preview.as_ref().map(|(key, _)| *key) != Some(variant.key) {
+        let max_side = (ctx.input(|i| i.max_texture_side) as u32).clamp(256, 8192);
+        let image = preview_image(&variant, max_side);
+        app.generative_rt.preview = Some((variant.key, ctx.load_texture("generative-expand-preview", image, egui::TextureOptions::LINEAR)));
+    }
+    let Some((_, texture)) = &app.generative_rt.preview else { return Vec::new() };
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    let corners = [(frame.x0, frame.y0, 0.0, 0.0), (frame.x1, frame.y0, 1.0, 0.0), (frame.x1, frame.y1, 1.0, 1.0), (frame.x0, frame.y1, 0.0, 1.0)];
+    for (x, y, u, v) in corners {
+        let pos = view.to_screen(Point::new(f64::from(x), f64::from(y)));
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv: egui::pos2(u, v), color: egui::Color32::WHITE });
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    vec![egui::Shape::mesh(mesh)]
+}
+
+fn preview_image(variant: &Variant, max_side: u32) -> egui::ColorImage {
+    let (w, h) = (variant.width, variant.height);
+    let scale = (f64::from(max_side) / f64::from(w.max(h))).min(1.0);
+    if scale >= 1.0 {
+        return egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &variant.rgba);
+    }
+    let (tw, th) = (((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1));
+    egui::ColorImage::from_rgba_unmultiplied([tw as usize, th as usize], &resized(&variant.rgba, (w, h), (tw, th)))
 }
 
 pub(crate) fn bar_key(app: &PhotocraftApp) -> bool {
