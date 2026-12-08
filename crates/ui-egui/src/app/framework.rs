@@ -309,6 +309,9 @@ fn base_root() -> RootEnv {
     // The reference application's pointers are black and white in every theme: no accent tint on the painted ones
     // (#21093).
     root.values.set(craft::ui::primitives::DrawingCursorLook::Monochrome);
+    // Document tabs shrink, their titles cut with an ellipsis, before any goes to the overflow menu, and the first
+    // hidden one peeks out before the menu button.
+    root.values.set(craft::ui::tabs::DocumentTabLook::Fitting);
     root
 }
 
