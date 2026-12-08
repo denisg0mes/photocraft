@@ -32,7 +32,7 @@ fn square_session(depth: u64) -> Session {
 
 const STROKE: [[i32; 2]; 2] = [[38, 30], [54, 30]];
 
-/// Paints what the mask covers green, and the picture's top-left pixel too (a shadow the model took away outside
+/// Paints what the mask covers green, and the picture's top-left 12 × 12 pixels too (a shadow the model took away outside
 /// the mask), or fails. Keeps what it was sent: (picture size, mask pixels).
 struct Fake {
     fail: Option<&'static str>,
@@ -56,7 +56,8 @@ impl ImageModels for Fake {
         }
         let mut rgb = Vec::new();
         for (i, (px, m)) in picture.pixels.chunks_exact(4).zip(mask.pixels.chunks_exact(4)).enumerate() {
-            rgb.extend_from_slice(if m[0] > 128 || i == 0 { &[0, 200, 0] } else { &px[..3] });
+            let shadow = (i as u32 % picture.width) < 12 && (i as u32 / picture.width) < 12;
+            rgb.extend_from_slice(if m[0] > 128 || shadow { &[0, 200, 0] } else { &px[..3] });
         }
         encode_png(picture.width, picture.height, 3, &rgb)
     }
@@ -84,7 +85,7 @@ fn generative_ai_on_fills_the_hole_with_the_models_picture_in_one_step() {
         assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "{depth}: one step");
         assert_eq!(s.active().unwrap().history.undo_label(), Some("Remove Tool"));
         assert!(green(&pixel(&s, 46, 30)), "{depth}: the stroke's hole holds the model's fill");
-        assert!(green(&pixel(&s, 0, 0)), "{depth}: a pixel the model changed outside the hole is taken too");
+        assert!(green(&pixel(&s, 5, 5)), "{depth}: an area the model changed outside the hole is taken too");
         assert_eq!(pixel(&s, 90, 60), untouched, "{depth}: a pixel the model left alone keeps its exact value");
         let sent = fake.sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
@@ -154,4 +155,43 @@ fn waiting_strokes_go_to_the_models_as_one_mask_and_create_new_layer_holds_the_f
     let kept = st.doc.layer(target).unwrap().surface().unwrap().read_region(Rect::new(46, 30, 47, 31));
     assert_eq!(kept, before, "the target stays as it was");
     assert_eq!(st.history.undo_label(), Some("Remove Tool"));
+}
+
+/// Evens out the tone around the hole as the remover does: a correction of 1.5 levels that rounds to +1 and +2 on
+/// alternate pixels, within 20 pixels of the picture's centre.
+struct ToneEvening;
+
+impl ImageModels for ToneEvening {
+    fn remove_object(&self, _address: &str, picture: &[u8], mask: &[u8], _cancelled: &dyn Fn() -> bool) -> std::result::Result<Vec<u8>, String> {
+        let picture = decode_png(picture, MAX_PICTURE_PIXELS)?;
+        let mask = decode_png(mask, MAX_PICTURE_PIXELS)?;
+        let (w, h) = (picture.width as i32, picture.height as i32);
+        let mut rgb = Vec::new();
+        for (i, (px, m)) in picture.pixels.chunks_exact(4).zip(mask.pixels.chunks_exact(4)).enumerate() {
+            let (x, y) = (i as i32 % w, i as i32 / w);
+            let near = (x - w / 2).abs() <= 20 && (y - h / 2).abs() <= 20;
+            let lift = if near { 1 + ((x + y) % 2) as u8 } else { 0 };
+            if m[0] > 128 {
+                rgb.extend_from_slice(&[128, 128, 128]);
+            } else {
+                rgb.extend(px[..3].iter().map(|v| v.saturating_add(lift)));
+            }
+        }
+        encode_png(picture.width, picture.height, 3, &rgb)
+    }
+}
+
+#[test]
+fn the_tone_the_model_evens_out_around_the_hole_comes_in_smoothly_not_as_speckles() {
+    let mut s = square_session(8);
+    s.image_models = Some(Arc::new(ToneEvening));
+    let far = pixel(&s, 2, 2);
+    let before: Vec<f32> = (30..42).map(|x| pixel(&s, x, 16)[0]).collect();
+    s.execute("paint.remove", json!({"points": STROKE, "size": 16, "mode": "generative"})).unwrap();
+    let after: Vec<f32> = (30..42).map(|x| pixel(&s, x, 16)[0]).collect();
+    let lifts: Vec<f32> = after.iter().zip(&before).map(|(a, b)| (a - b) * 255.0).collect();
+    assert!(lifts.iter().all(|l| *l > 0.5), "every pixel in the evened area takes the correction: {lifts:?}");
+    let steps = lifts.windows(2).map(|p| (p[1] - p[0]).abs()).fold(0.0, f32::max);
+    assert!(steps < 1.01, "neighbours differ by at most the 8-bit document's own rounding: {lifts:?}");
+    assert_eq!(pixel(&s, 2, 2), far, "a pixel with no change near it keeps its exact value");
 }

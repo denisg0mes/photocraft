@@ -5,9 +5,9 @@
 //! The models get the hole's surroundings, not just the patch-completion window: the remover looks at about three
 //! times the object's size around it, so the picture sent reaches [`CONTEXT`] times the strokes' larger side past
 //! them on every side, within the canvas and [`MAX_PICTURE_PIXELS`]. What comes back is the whole picture; the
-//! fill takes the hole and every other pixel the model changed (a shadow it took away, the blend at the edge), so
-//! the history step holds exactly what the model did. Pixels it left as they were stay untouched, also in a 16-bit
-//! document, whose 8-bit picture would otherwise round them.
+//! fill takes the hole whole, and around it the model's change (a shadow it took away, the tone it evened out)
+//! averaged over [`SPREAD`] pixels, added to the original pixels so a 16-bit document keeps its precision. Pixels
+//! with no change near them stay untouched.
 
 use photocraft_color::{ColorMode, SampleType};
 use photocraft_engine_core::crop_layer_cmds::{decode_png, encode_png};
@@ -26,8 +26,15 @@ const MAX_PICTURE_PIXELS: u64 = 36_000_000;
 /// The least margin around the strokes, so a small stroke still shows its surroundings.
 const MIN_MARGIN: i32 = 64;
 
-/// How far an 8-bit channel may differ from the original before the model counts as having changed the pixel.
-const CHANGED: i16 = 1;
+/// The radius, in pixels, over which the model's change is averaged before deciding how much of it a pixel takes.
+///
+/// Around the hole the remover corrects the tone by a level or two of 8 bits, and after rounding neighbouring
+/// pixels differ from the original by 0, 1 or 2. Deciding pixel by pixel took some of them and left the rest,
+/// which showed as a speckled patch around every removal; averaged, the correction comes in as one smooth area.
+const SPREAD: usize = 4;
+
+/// The average change, in 8-bit levels, from which a pixel takes the model's change whole; below it, in proportion.
+const FULL_CHANGE: f32 = 1.0;
 
 pub(super) enum Failure {
     Cancelled,
@@ -48,6 +55,38 @@ fn window(plan: &Plan, canvas: Rect) -> Rect {
         }
         margin /= 2;
     }
+}
+
+/// The mean of `values` (a `w` × `h` grid) over the square of `radius` around each cell, clipped at the edges and
+/// leaving out the cells `skip` marks: the hole's repainted pixels differ from the original by far more than the
+/// tone around them, and averaged in they would darken or lighten a ring around every removal.
+fn box_average(values: &[f32], skip: &[bool], w: usize, h: usize, radius: usize) -> Vec<f32> {
+    let integral = |cell: &dyn Fn(usize) -> f64| {
+        let mut sums = vec![0.0f64; (w + 1) * (h + 1)];
+        for y in 0..h {
+            let mut row = 0.0f64;
+            for x in 0..w {
+                row += cell(y * w + x);
+                sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row;
+            }
+        }
+        sums
+    };
+    let totals = integral(&|i| if skip[i] { 0.0 } else { f64::from(values[i]) });
+    let counts = integral(&|i| if skip[i] { 0.0 } else { 1.0 });
+    let area = |sums: &[f64], (x0, y0, x1, y1): (usize, usize, usize, usize)| {
+        sums[y1 * (w + 1) + x1] - sums[y0 * (w + 1) + x1] - sums[y1 * (w + 1) + x0] + sums[y0 * (w + 1) + x0]
+    };
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(radius), (y + radius + 1).min(h));
+        for x in 0..w {
+            let square = (x.saturating_sub(radius), y0, (x + radius + 1).min(w), y1);
+            let count = area(&counts, square);
+            out.push(if count > 0.0 { (area(&totals, square) / count) as f32 } else { 0.0 });
+        }
+    }
+    out
 }
 
 fn to_byte(v: f32) -> u8 {
@@ -106,16 +145,29 @@ pub(super) fn remove(
         return Err(Failure::Unavailable(format!("the image generator sent a {} x {} picture for a {w} x {h} one", answer.width, answer.height)));
     }
     let selected = doc.selection.as_ref().map(|sel| coverage(sel, win));
+    let difference: Vec<f32> = rgb
+        .chunks_exact(3)
+        .zip(answer.pixels.chunks_exact(4))
+        .map(|(sent, got)| (0..3).map(|c| (f32::from(got[c]) - f32::from(sent[c])).abs()).fold(0.0, f32::max))
+        .collect();
+    let spread = box_average(&difference, &hole, w as usize, h as usize, SPREAD);
+    let delta: Vec<Vec<f32>> = (0..3)
+        .map(|c| {
+            let signed: Vec<f32> = rgb.chunks_exact(3).zip(answer.pixels.chunks_exact(4)).map(|(sent, got)| f32::from(got[c]) - f32::from(sent[c])).collect();
+            box_average(&signed, &hole, w as usize, h as usize, SPREAD)
+        })
+        .collect();
     let mut data = img.data.clone();
-    let mut changed = hole;
-    for (i, ((px, sent), got)) in data.chunks_exact_mut(img.ch).zip(rgb.chunks_exact(3)).zip(answer.pixels.chunks_exact(4)).enumerate() {
-        let moved = (0..3).any(|c| (i16::from(got[c]) - i16::from(sent[c])).abs() > CHANGED);
+    let mut changed = hole.clone();
+    for (i, (px, got)) in data.chunks_exact_mut(img.ch).zip(answer.pixels.chunks_exact(4)).enumerate() {
+        let share = if hole[i] { 1.0 } else { (spread[i] / FULL_CHANGE).min(1.0) };
         let inside = selected.as_ref().is_none_or(|s| s[i] > 0.0);
-        changed[i] = (changed[i] || moved) && inside;
-        if changed[i] {
-            for c in 0..3 {
-                px[c] = f32::from(got[c]) / 255.0;
-            }
+        changed[i] = share > 0.0 && inside;
+        if !changed[i] {
+            continue;
+        }
+        for c in 0..3 {
+            px[c] = if hole[i] { f32::from(got[c]) / 255.0 } else { (px[c] + share * delta[c][i] / 255.0).clamp(0.0, 1.0) };
         }
     }
     ctx.progress(0.95, "Removing with the image generator");
