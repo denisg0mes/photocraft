@@ -60,7 +60,10 @@ impl Generator for FakeGenerator {
 }
 
 fn app(generator: Arc<dyn Generator>) -> Box<PhotocraftApp> {
-    let doc = Document::with_background("photo", Size::new(40, 20), ColorMode::Rgb, SampleType::U8, Color::WHITE);
+    app_of(Document::with_background("photo", Size::new(40, 20), ColorMode::Rgb, SampleType::U8, Color::WHITE), generator)
+}
+
+fn app_of(doc: Document, generator: Arc<dyn Generator>) -> Box<PhotocraftApp> {
     let mut s = photocraft_engine::Session::new();
     s.add_document(doc, None);
     let mut app = PhotocraftApp::new(s, crate::Services::default());
@@ -230,4 +233,112 @@ fn the_chosen_variant_shows_on_the_canvas_and_the_document_waits_for_apply() {
     command(&mut app, APPLY, json!({})).unwrap();
     assert_eq!(drawn_preview(&mut app), None, "after Apply the variant is a layer, not a preview");
     assert_eq!(app.session.active().unwrap().doc.layers.len(), 2);
+}
+
+/// A deterministic value in -1..1 for a pixel, so the pictures in these tests are the same every run.
+fn jitter(x: u32, y: u32, salt: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca6b) ^ salt.wrapping_mul(0xc2b2_ae35);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    (h % 2001) as f32 / 1000.0 - 1.0
+}
+
+/// Answers as a model that redraws the whole frame does: the image it was sent, `offset` levels brighter and each
+/// pixel moved by up to `inside` more, and margins of `margin` (RGB levels) plus up to `margin_noise` levels of noise.
+struct RepaintingGenerator {
+    offset: f32,
+    inside: f32,
+    margin: [f32; 3],
+    margin_noise: f32,
+}
+
+impl Generator for RepaintingGenerator {
+    fn expand(&self, job: &ExpandJob, _report: &dyn Fn(Report), _cancelled: &dyn Fn() -> bool) -> Result<Vec<Vec<u8>>, String> {
+        let source = decode_png(&job.source_png, 1 << 24)?;
+        let (w, h) = (source.width + job.left + job.right, source.height + job.top + job.bottom);
+        let mut px = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let inside = (job.left..job.left + source.width).contains(&x) && (job.top..job.top + source.height).contains(&y);
+                for c in 0..3 {
+                    let v = if inside {
+                        let i = (((y - job.top) * source.width + x - job.left) * 4) as usize + c;
+                        f32::from(source.pixels[i]) + self.offset + self.inside * jitter(x, y, c as u32)
+                    } else {
+                        self.margin[c] + self.margin_noise * jitter(x, y, 7 + c as u32)
+                    };
+                    px.push(v.round().clamp(0.0, 255.0) as u8);
+                }
+                px.push(255);
+            }
+        }
+        Ok(vec![encode_png(w, h, 4, &px)?])
+    }
+}
+
+/// A 96 x 64 grey photo with grain of about `grain` levels, and over it a layer with a dark blob, as a lamp on its
+/// own layer over a wall.
+fn grainy_photo_with_blob(grain: f32) -> Document {
+    let size = Size::new(96, 64);
+    let mut doc = Document::with_background("photo", size, ColorMode::Rgb, SampleType::U8, Color::WHITE);
+    let wall: Vec<f32> = (0..64u32)
+        .flat_map(|y| (0..96u32).map(move |x| (x, y)))
+        .flat_map(|(x, y)| {
+            let v = (120.0 + grain * jitter(x, y, 1)) / 255.0;
+            [v, v * 0.95, v * 0.9, 1.0]
+        })
+        .collect();
+    doc.layers[0].surface_mut().unwrap().write_region(photocraft_geom::Rect::from_xywh(0, 0, 96, 64), &wall);
+    let mut lamp = photocraft_doc::Layer::raster("Lamp", doc.pixel_format());
+    let blob: Vec<f32> = (0..20u32).flat_map(|_| (0..20u32).flat_map(|_| [0.2, 0.12, 0.05, 1.0])).collect();
+    lamp.surface_mut().unwrap().write_region(photocraft_geom::Rect::from_xywh(60, 30, 20, 20), &blob);
+    doc.layers.push(lamp);
+    doc
+}
+
+fn applied_variant(doc: Document, generator: RepaintingGenerator, frame_to: (f64, f64)) -> Box<PhotocraftApp> {
+    let mut app = app_of(doc, Arc::new(generator));
+    frame(&mut app, 0.0, 0.0, frame_to.0, frame_to.1);
+    command(&mut app, GENERATE, json!({})).unwrap();
+    assert_eq!(settle(&mut app)["phase"], "ready");
+    command(&mut app, APPLY, json!({})).unwrap();
+    app
+}
+
+#[test]
+fn the_layer_is_transparent_over_the_whole_old_canvas_whatever_the_generator_did_there() {
+    let generator = RepaintingGenerator { offset: 2.0, inside: 4.0, margin: [110.0, 104.0, 99.0], margin_noise: 3.0 };
+    let app = applied_variant(grainy_photo_with_blob(5.0), generator, (128.0, 88.0));
+    let st = app.session.active().unwrap();
+    assert_eq!((st.doc.size.width, st.doc.size.height, st.doc.layers.len()), (128, 88, 3));
+    let layer = st.doc.layers.last().unwrap().surface().unwrap();
+    let old = layer.read_region(photocraft_geom::Rect::from_xywh(0, 0, 96, 64));
+    let opaque = old.chunks_exact(4).filter(|p| p[3] > 0.0).count();
+    assert_eq!(opaque, 0, "no pixel of the old canvas, the lamp's included, is on the layer");
+    let right = layer.read_region(photocraft_geom::Rect::from_xywh(96, 0, 32, 88));
+    let bottom = layer.read_region(photocraft_geom::Rect::from_xywh(0, 64, 128, 24));
+    assert!(right.chunks_exact(4).chain(bottom.chunks_exact(4)).all(|p| p[3] > 0.99), "every new pixel is on the layer");
+}
+
+fn luma_of(px: &[f32; 4]) -> f32 {
+    255.0 * (0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2])
+}
+
+#[test]
+fn the_margin_meets_the_image_without_a_step_and_with_its_grain() {
+    let grain = 6.0;
+    let generator = RepaintingGenerator { offset: 25.0, inside: 0.0, margin: [145.0, 139.0, 133.0], margin_noise: 0.0 };
+    let app = applied_variant(grainy_photo_with_blob(grain), generator, (128.0, 64.0));
+    let st = app.session.active().unwrap();
+    let composite = photocraft_compose::render(&st.doc, photocraft_geom::Rect::from_xywh(0, 0, 128, 64));
+    let at = |x: usize, y: usize| luma_of(&composite.px[y * 128 + x]);
+    let column = |x: usize| (0..28).map(|y| at(x, y)).sum::<f32>() / 28.0;
+    let step = (column(96) - column(95)).abs();
+    let offset = 0.299 * 145.0 + 0.587 * 139.0 + 0.114 * 133.0 - column(95);
+    assert!(offset > 15.0, "the generator's margin is {offset} levels off the image");
+    assert!(step < offset / 10.0, "the step at the old edge is {step} levels, the margin came {offset} off");
+    let roughness = |x0: usize| (x0..x0 + 6).flat_map(|x| (0..27).map(move |y| (x, y))).map(|(x, y)| (at(x, y) - at(x, y + 1)).abs()).sum::<f32>() / 162.0;
+    let (image, margin) = (roughness(88), roughness(98));
+    assert!(margin > image / 2.0, "the smooth margin gains the image's grain: {margin} next to {image}");
 }

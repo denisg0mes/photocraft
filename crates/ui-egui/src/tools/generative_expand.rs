@@ -2,8 +2,9 @@
 //! the image inside the frame and the margins to the image generator (`expand-image`), which paints three variants of
 //! the grown frame. They show in a panel at the canvas's right edge and step with ‹ n/m › in the task bar; Generate
 //! asks for three more. Apply crops the canvas to the frame and puts the chosen variant on a new layer at the top
-//! (`image.cropWithLayer`, one history step): the pixels the generator kept from the original are transparent there,
-//! so the original layers show through unchanged. Cancel drops the variants and keeps the frame.
+//! (`image.cropWithLayer`, one history step). The layer holds only the new margins, matched in tone and grain to the
+//! image along the old edge ([`margin`]); it is transparent over the whole old canvas, so the original layers show
+//! through unchanged. The canvas previews exactly that layer. Cancel drops the variants and keeps the frame.
 //!
 //! The generation runs on a worker thread behind [`Generator`]; the app only polls it ([`tick`]), so the window never
 //! waits. Every action is a shell command (`crop.generativeExpand.*`), so the control channel and agents reach what
@@ -265,28 +266,18 @@ fn thumbnail(pixels: &[u8], width: u32, height: u32) -> (u32, u32, Vec<u8>) {
     (tw, th, resized(pixels, (width, height), (tw, th)))
 }
 
-/// One variant from the generator's picture: scaled to the frame when it came at another size, its thumbnail made
-/// from the whole picture, and every pixel equal to the one sent made transparent, so the layer holds only what the
-/// generator painted (the new margins and its blend into the original).
+/// One variant from the generator's picture, scaled to the frame when it came at another size: the layer Apply adds
+/// ([`margin::keep_margins`]: the new margins only, matched to the image along the old edge, transparent over the old
+/// canvas), and a thumbnail of that layer over the image sent.
 pub(crate) fn variant_of(bytes: &[u8], plan: &Plan, source: &Source) -> Result<Variant, String> {
     let (fw, fh) = (plan.frame.width(), plan.frame.height());
     let picture = crop_layer_cmds::decode_png(bytes, crop_layer_cmds::MAX_PICTURE_PIXELS)
         .map_err(|e| format!("The generator sent a picture PhotoCraft can't read: {e}"))?;
-    let full = if (picture.width, picture.height) == (fw, fh) { picture.pixels } else { resized(&picture.pixels, (picture.width, picture.height), (fw, fh)) };
-    let thumb = thumbnail(&full, fw, fh);
-    let mut rgba = full;
-    let [left, top, _, _] = plan.margins();
-    let (sw, fw) = (source.width as usize, fw as usize);
-    for y in 0..source.height as usize {
-        for x in 0..sw {
-            let s = (y * sw + x) * 3;
-            let d = ((y + top as usize) * fw + x + left as usize) * 4;
-            if rgba[d..d + 3] == source.rgb[s..s + 3] {
-                rgba[d + 3] = 0;
-            }
-        }
-    }
-    Ok(Variant { width: plan.frame.width(), height: fh, rgba: Arc::new(rgba), thumb: Arc::new(thumb), key: TEXTURE_KEYS.fetch_add(1, Ordering::Relaxed) })
+    let mut rgba =
+        if (picture.width, picture.height) == (fw, fh) { picture.pixels } else { resized(&picture.pixels, (picture.width, picture.height), (fw, fh)) };
+    margin::keep_margins(&mut rgba, fw, fh, source, plan.margins());
+    let thumb = thumbnail(&margin::over_source(&rgba, fw, source, plan.margins()), fw, fh);
+    Ok(Variant { width: fw, height: fh, rgba: Arc::new(rgba), thumb: Arc::new(thumb), key: TEXTURE_KEYS.fetch_add(1, Ordering::Relaxed) })
 }
 
 fn fresh_seed() -> u32 {
@@ -631,9 +622,9 @@ pub(crate) fn previewed(app: &PhotocraftApp) -> Option<(&Variant, Frame)> {
 }
 
 /// The chosen variant drawn over the frame on the canvas ([`previewed`]), so the user sees what Apply will add: a
-/// picture only, the document and its history stay as they are until Apply. Its pixels the generator kept from the
-/// original are transparent, so the image shows through there. The texture is made once per variant, scaled down
-/// when it is larger than the GPU takes.
+/// picture only, the document and its history stay as they are until Apply. It is the layer Apply adds, transparent
+/// over the old canvas, so the image shows through there. The texture is made once per variant, scaled down when it is
+/// larger than the GPU takes.
 pub(crate) fn preview(app: &mut PhotocraftApp, ctx: &egui::Context, view: &CanvasView) -> Vec<egui::Shape> {
     let Some((variant, frame)) = previewed(app).map(|(v, f)| (v.clone(), f)) else {
         app.generative_rt.preview = None;
@@ -689,6 +680,8 @@ pub(crate) fn canvas_key(app: &PhotocraftApp) -> u64 {
 pub(crate) fn available_while_cropping(id: &str) -> bool {
     id.starts_with(PREFIX) || id == crop_layer_cmds::ID
 }
+
+mod margin;
 
 #[cfg(test)]
 mod tests;
