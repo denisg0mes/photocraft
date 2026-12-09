@@ -62,7 +62,9 @@ pub(super) fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let Some(tree) = &*model else { return };
     let thumbs = Thumbnails::<LayerThumb<LayerId>>::in_context(&ctx, "photocraft-layer-thumbs", ThumbnailOptions::new());
     let source = PhotoThumbs::new(app, &st.doc);
-    let mut panel = LayersPanel::new(tree).settings(settings).thumbnails(&thumbs, &source).filter(Bind::bound(&mut filter)).document(st.doc.id);
+    // A click on a row leaves key focus on the canvas, as in Photoshop: the Move tool's arrows still nudge the layer.
+    let mut panel =
+        LayersPanel::new(tree).settings(settings).thumbnails(&thumbs, &source).filter(Bind::bound(&mut filter)).document(st.doc.id).keeps_focus(true);
     if !holds_menu {
         panel = panel.row_menu(|target| layers_tree::row_menu_rows(app, tree, target));
     }
@@ -170,6 +172,7 @@ fn crop_rows(app: &PhotocraftApp, ui: &mut egui::Ui, st: &craft::ui::contract::T
         .filter_enabled(false)
         .footer(disabled_footer)
         .document(st.doc.id)
+        .keeps_focus(true)
         .show(ui);
 }
 

@@ -568,7 +568,7 @@ pub fn extra_windows(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 let row = egui::Panel::top(egui::IdSalt::new(("floating document tabs", id)))
                     .resizable(false)
                     .frame(egui::Frame::NONE)
-                    .show(ui, |ui| DocumentTabs::new(tl!("Documents"), tabs).selected(*selected).large(large).tear_off(true).show(ui))
+                    .show(ui, |ui| DocumentTabs::new(tl!("Documents"), tabs).selected(*selected).large(large).tear_off(true).keeps_focus(true).show(ui))
                     .inner;
                 tab_rows.push(row);
             }

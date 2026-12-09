@@ -1186,6 +1186,9 @@ mod canvas_menu_tests;
 mod nudge_bundle_tests;
 
 #[cfg(test)]
+mod move_nudge_after_panel_click_tests;
+
+#[cfg(test)]
 mod caps_lock_tests;
 
 #[cfg(test)]

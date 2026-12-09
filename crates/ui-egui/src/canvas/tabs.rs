@@ -66,8 +66,13 @@ pub(super) fn tabs(app: &PhotocraftApp, ui: &mut egui::Ui) -> DocumentTabsOutput
             .map(|(job, name, fraction)| DocumentTab::new(DocTab::Opening(job), name).progress(fraction).close_label(tl!("Cancel opening"))),
     );
     let selected = app.jobs.focus.map(DocTab::Opening).or_else(|| main_canvas_document(app).and_then(|i| docs.get(i)).map(|st| DocTab::Doc(st.doc.id)));
-    let mut strip =
-        DocumentTabs::new(tl!("Documents"), &tabs).reorderable(true).tear_off(true).large(app.session.prefs().workspace.large_tabs).takes_files(true);
+    // A click on a tab leaves key focus where it is, so the document's keys (the Move tool's arrows) keep working.
+    let mut strip = DocumentTabs::new(tl!("Documents"), &tabs)
+        .reorderable(true)
+        .tear_off(true)
+        .large(app.session.prefs().workspace.large_tabs)
+        .takes_files(true)
+        .keeps_focus(true);
     if let Some(tab) = selected {
         strip = strip.selected(tab);
     }
