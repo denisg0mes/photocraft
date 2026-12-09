@@ -246,3 +246,33 @@ fn arrow_keys_in_the_open_blend_list_preview_the_mode_they_reach() {
     let (blend, _, steps) = recorded(&h);
     assert_eq!((blend, steps, previewed(&mut h)), (reached, before.2 + 1, None), "Enter applies the previewed mode in one step");
 }
+
+/// Where the open list's row named `label` is, while it shows one.
+fn option_top(h: &Harness<'_, Box<PhotocraftApp>>, label: &str) -> Option<f32> {
+    h.query_all_by_label(label).find(|n| n.accesskit_node().role() == Role::ListBoxOption).map(|n| n.rect().top())
+}
+
+/// The wheel scrolls the open list with the pointer resting on a row, as it does while the pointer moves: the Layers
+/// panel settles then and its replay must keep the list's scroll region in the list's popup layer.
+#[test]
+fn the_wheel_scrolls_the_open_blend_list_under_a_resting_pointer() {
+    let mut h = harness(64, 64);
+    open_list(&mut h);
+    let darken = option(&h, "Darken");
+    h.hover_at(darken);
+    h.run_steps(8);
+    let before = option_top(&h, "Normal");
+    for _ in 0..6 {
+        h.event(egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -1.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Default::default(),
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(4);
+    assert!(h.query_all_by_role(Role::ListBox).next().is_some(), "the list stays open");
+    assert_ne!(option_top(&h, "Normal"), before, "the list scrolled");
+}
