@@ -437,7 +437,10 @@ pub(crate) mod params {
             if key.as_deref() == Some(super::lens_batch_ui::COMMAND) && footer.as_deref() == Some("lensProfile") {
                 super::lens_batch_ui::choose(app, id);
             }
-            if let (Some(action), Some(footer)) = (footer, family.and_then(|family| family.footer)) {
+            if key.as_deref().is_some_and(crate::blur_pins::handles) && footer.as_deref() == Some(crate::blur_pins::TOGGLE_PREVIEW) {
+                let previewing = dialog_mut(app, id).is_some_and(|dialog| dialog.is_previewing());
+                let _ = app.framework.dialogs.set_json_fields(ctx, id, &[("preview".to_owned(), serde_json::json!(!previewing))]);
+            } else if let (Some(action), Some(footer)) = (footer, family.and_then(|family| family.footer)) {
                 footer(app, ctx, id, &action);
             }
             if key.as_deref() == Some(image_processor_ui::COMMAND) {

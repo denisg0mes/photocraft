@@ -236,9 +236,56 @@ pub(crate) fn write_pins(pins: &BlurPins, mut set: impl FnMut(&'static str, Fiel
     set("selected", FieldValue::Int(pins.selected.map_or(-1, |i| i as i64)));
 }
 
-/// Gives `set` the selected pin's place and shape for the visible Geometry fields (Tilt-Shift's band writes its own in
-/// [`write_pins`]). The engine takes the whole pin list; these fields describe only the selected pin, so the row and the
-/// overlay both call this whenever the pins change, a new selection included.
+/// The command's keys of one pin of Field, Iris and Spin Blur. The engine reads them only when the params carry no
+/// `pins` list, and the dialog always writes one, so as rows they changed nothing while the pins panel's Blur did
+/// (fc057; Photoshop has no such rows: the ellipse is edited on the canvas only). [`hide_flat_rows`] keeps them hidden
+/// rather than gone: they still hold the selected pin's amount and shape ([`write_selected_geometry`]), which the dialog
+/// remembers and the next opening starts its pin from ([`start_of`]).
+const FLAT_KEYS: [&str; 9] = ["blur", "blurAngle", "centerX", "centerY", "radiusX", "radiusY", "angle", "roundness", "feather"];
+
+/// Hides the rows of [`FLAT_KEYS`] of a Field, Iris or Spin Blur dialog, so the pins panel's Blur is the one amount and
+/// no number field takes the keys from the pins. Tilt-Shift's rows are its band, which the dialog reads back: they stay.
+pub(crate) fn hide_flat_rows(kind: BlurKind, params: &mut [Param]) {
+    if kind == BlurKind::TiltShift {
+        return;
+    }
+    for param in params.iter_mut().filter(|param| FLAT_KEYS.contains(&param.key.as_str())) {
+        param.shown = false;
+    }
+}
+
+/// The action the pins row asks the host for when P toggles the preview (`CustomContext::request_action`).
+pub(crate) const TOGGLE_PREVIEW: &str = "blurPins.togglePreview";
+
+/// What the pins panel's held keys ask the canvas to show, with the frame the panel said it in: H hides the pins. The
+/// panel runs in the dialog's row and the overlay in the canvas's body, so it is passed through the context; a value no
+/// row renewed in this frame or the last is stale (the dialog closed with the key down). The panel's M (the blur mask)
+/// is not shown: the engine has no mask render of the gallery's blur yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HeldView {
+    frame: u64,
+    pub(crate) hide_pins: bool,
+}
+
+fn held_view_id() -> egui::Id {
+    egui::Id::unique("photocraft.blurPins.heldView")
+}
+
+fn put_held_view(ctx: &egui::Context, hide_pins: bool) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|data| data.insert_temp(held_view_id(), HeldView { frame, hide_pins }));
+}
+
+/// What the pins panel's held keys ask of the canvas now; nothing once no panel has said it since the last frame.
+pub(crate) fn held_view(ctx: &egui::Context) -> HeldView {
+    let now = ctx.cumulative_frame_nr();
+    ctx.data(|data| data.get_temp::<HeldView>(held_view_id())).filter(|view| view.frame + 1 >= now).unwrap_or_default()
+}
+
+/// Gives `set` the selected pin's place and shape for the hidden flat fields ([`FLAT_KEYS`]; Tilt-Shift's band writes
+/// its own in [`write_pins`]). The engine takes the whole pin list; these fields describe only the selected pin, which
+/// the dialog remembers for the next opening, so the row and the overlay both call this whenever the pins change, a new
+/// selection included.
 pub(crate) fn write_selected_geometry(pins: &BlurPins, mut set: impl FnMut(&'static str, FieldValue)) {
     if pins.kind == BlurKind::TiltShift {
         return;
@@ -257,8 +304,10 @@ pub(crate) fn write_selected_geometry(pins: &BlurPins, mut set: impl FnMut(&'sta
     }
 }
 
-/// The dialog row of the pins: the selected pin's amount and the hints, with the canvas's presses passed through.
-/// A dialog that opens without the pins gets `start` as its one pin.
+/// The dialog row of the pins: the selected pin's amount, Delete Pin and Remove All Pins and the hints, with the canvas's
+/// presses passed through and the gallery's keys (Delete and Backspace, the arrows, Page Up and Down, H and P) run
+/// whatever has the keys in the dialog short of a text field. A dialog that opens without the pins gets `start` as its
+/// one pin.
 pub(crate) fn blur_row(kind: BlurKind, bounds: [f64; 4], canvas: [f64; 4], on_object: bool, start: BlurPin) -> Param {
     Param::custom("pins", tl!("Blur Pins"), move |ui, fields, cx| {
         // `bounds` are the object's (a new filter's) and `canvas` the canvas's, for a saved filter whose pins are
@@ -277,7 +326,12 @@ pub(crate) fn blur_row(kind: BlurKind, bounds: [f64; 4], canvas: [f64; 4], on_ob
         if let Some(canvas) = cx.canvas() {
             panel = panel.canvas(canvas);
         }
-        let response = panel.show(ui).response;
+        let out = panel.show(ui);
+        put_held_view(ui.ctx(), out.hide_pins);
+        if out.toggle_preview {
+            cx.request_action(TOGGLE_PREVIEW);
+        }
+        let response = out.response;
         if pins != before {
             let mut set = |k, v| fields.set(k, v);
             write_pins(&pins, &mut set);
@@ -298,7 +352,7 @@ pub(crate) fn pins_shown(app: &PhotocraftApp) -> bool {
 /// with the canvas's rect. Each pass reads the pins from the dialog's fields and writes back only its own edit, so a
 /// second pass in one frame applies only the input it has.
 pub(crate) fn overlay(app: &mut PhotocraftApp, ui: &mut egui::Ui, at: egui::Rect) {
-    if !pins_shown(app) {
+    if !pins_shown(app) || held_view(ui.ctx()).hide_pins {
         return;
     }
     let top = app.framework.dialogs.stack().top();

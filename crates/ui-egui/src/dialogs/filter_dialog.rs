@@ -762,6 +762,11 @@ fn builder(
         if key == "edit.definePattern" {
             dialog = dialog.shaped(|dialog| dialog.button_place(craft::ui::dialog::ButtonPlace::Side));
         }
+        // The Blur Gallery opens with the keys on OK, not in the pins' Blur field: Delete and Backspace are the pins'
+        // there (fc057), and Enter still applies.
+        if crate::blur_pins::handles(&key) {
+            dialog = dialog.shaped(|dialog| dialog.initial_focus(craft::ui::runtime::focus::Initial::Default));
+        }
         if let Some(canvas) = canvas {
             dialog = dialog.canvas(canvas);
         }
