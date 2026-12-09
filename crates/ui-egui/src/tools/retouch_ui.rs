@@ -208,7 +208,9 @@ pub(crate) fn stroke_seed(points: &[[f64; 3]]) -> u64 {
 }
 
 /// A Clone Stamp press with no source point yet: the reference application's alert, opened at
-/// the press (#12609) and once while it is up. Returns whether it refused the stroke.
+/// the press (#12609) and once while it is up. Returns whether it refused the stroke. After the
+/// desktop took an ⌥-click (`alt_grab`), the alert also says so and how to get ⌥-click back
+/// (#21421): the status bar's line is easy to miss behind the alert.
 pub(crate) fn clone_stamp_without_source(app: &mut PhotocraftApp, tool: Tool) -> bool {
     if tool != Tool::CloneStamp || clone_params(app).is_some() {
         return false;
@@ -218,6 +220,9 @@ pub(crate) fn clone_stamp_without_source(app: &mut PhotocraftApp, tool: Tool) ->
     } else {
         tl!("Could not use the clone stamp tool because the area to clone has not been defined (Alt-click to define a source point).")
     };
+    // macOS doesn't move windows with Option-drag, so the hint can only be a false detection there.
+    let message =
+        if app.ui.alt_click_grabbed && !cfg!(target_os = "macos") { format!("{message}\n\n{}", crate::alt_grab::message()) } else { message.to_string() };
     let _ = crate::dialogs::alerts::alert(app, message);
     true
 }
@@ -249,7 +254,8 @@ pub(crate) fn finish_stroke_with(app: &mut PhotocraftApp, tool: Tool, points: &[
                 }
                 return true;
             }
-            ("paint.remove", remove_params(&o, crate::canvas::paint_target(app).as_str() == Some("pixels"), remove_edits))
+            let params = remove_params(&o, crate::canvas::paint_target(app).as_str() == Some("pixels"), remove_edits);
+            ("paint.remove", crate::image_generator::with_remove_mode(app, params))
         }
         Tool::MixerBrush => ("paint.mixerBrush", json!({})),
         Tool::ColorReplacement => ("paint.colorReplacement", color_replacement_params(app)),
@@ -283,6 +289,9 @@ pub(crate) fn finish_stroke_with(app: &mut PhotocraftApp, tool: Tool, points: &[
                 "tolerance": o.art_history_tolerance,
                 "opacity": app.session.tools.brush.opacity * 100.0,
                 "pressureOpacity": app.session.tools.brush.pressure_opacity,
+                // The bar's override, or the preset's Size control on Pen Pressure (#18333).
+                "pressureSize": app.session.tools.brush.pressure_size
+                    || crate::bg_eraser_popup::size_control(&app.session.tools.brush) == crate::bg_eraser_popup::PEN_PRESSURE,
             }),
         ),
         Tool::Blur | Tool::Sharpen | Tool::Smudge | Tool::Dodge | Tool::Burn | Tool::Sponge => match dab_params(app, tool) {
@@ -465,7 +474,7 @@ pub(crate) fn settle_selection_brush_mode(app: &mut PhotocraftApp) {
 /// `paint.remove` params from the options bar (without the strokes). A Smart Object is never
 /// painted into: its fill always goes to a new layer above it (#12555).
 fn remove_params(o: &crate::state::ToolOptions, composite: bool, smart_object: bool) -> Value {
-    json!({"sampleAllLayers": o.sample_all.remove, "newLayer": (o.remove_new_layer || smart_object) && composite, "mode": o.remove_mode})
+    json!({"sampleAllLayers": o.sample_all.remove, "newLayer": (o.remove_new_layer || smart_object) && composite})
 }
 
 /// Whether the Remove tool's stroke lands on a Smart Object layer, which keeps its own pixels while
@@ -610,7 +619,8 @@ pub fn remove_pending_commit(app: &mut PhotocraftApp) -> bool {
     // Taken before the run: a removal that writes to a new layer above a Smart Object makes that
     // layer the active one (#12555).
     let smart_object = remove_on_smart_object(app);
-    let mut p = remove_params(&app.ui.tool_options, crate::canvas::paint_target(app).as_str() == Some("pixels"), smart_object);
+    let params = remove_params(&app.ui.tool_options, crate::canvas::paint_target(app).as_str() == Some("pixels"), smart_object);
+    let mut p = crate::image_generator::with_remove_mode(app, params);
     p["strokes"] = json!(strokes);
     p["target"] = crate::canvas::paint_target(app);
     app.ui.status.clear();
@@ -1032,14 +1042,20 @@ fn healing_in_indexed(app: &PhotocraftApp, tool: Tool) -> bool {
     tool == Tool::Healing && app.session.active().is_some_and(|st| st.doc.mode == photocraft_doc::ColorMode::Indexed)
 }
 
-/// ⌥-click with Clone Stamp / Healing Brush sets the source.
+/// ⌥-click with Clone Stamp / Healing Brush sets the source. A refused `cloneSource.set` keeps the
+/// source it had and says why in the status bar, not that the source was set.
 pub fn set_source(app: &mut PhotocraftApp, x: f64, y: f64) {
     if healing_refused(app, app.ui.tool) {
         return;
     }
+    if let Err(error) = app.run("cloneSource.set", json!({"source": [x.round(), y.round()]})) {
+        // `run` reports most refusals itself; one that returns early leaves the status as it was.
+        app.ui.status = crate::app::refusal_status(&error);
+        app.ui.status_error = true;
+        return;
+    }
     app.ui.clone_source = Some([x.round(), y.round()]);
     app.ui.clone_offset = None;
-    let _ = app.run("cloneSource.set", json!({"source": [x.round(), y.round()]}));
     let template = "Clone source set at {x}, {y}";
     app.ui.status = crate::i18n::fmt(tl!(template), &[("x", &format!("{x:.0}")), ("y", &format!("{y:.0}"))]);
     app.ui.status_error = false;
@@ -1110,10 +1126,6 @@ mod quick_selection_mode_tests;
 mod remove_subtract_mode_tests;
 
 #[cfg(test)]
-#[path = "remove_generative_mode_tests.rs"]
-mod remove_generative_mode_tests;
-
-#[cfg(test)]
 #[path = "../spot_healing_alt_click_tests.rs"]
 mod spot_healing_alt_click_tests;
 
@@ -1124,3 +1136,7 @@ mod selection_brush_tool_tests;
 #[cfg(test)]
 #[path = "history_brush_mask_channel_alert_tests.rs"]
 mod history_brush_mask_channel_alert_tests;
+
+#[cfg(test)]
+#[path = "remove_generative_mode_tests.rs"]
+mod remove_generative_mode_tests;

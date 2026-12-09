@@ -2,15 +2,18 @@
 //! Healing Brush. Also holds the cells the toning and selection families share.
 
 use craft::behavior::{IconId, NumberCodec, Value};
-use craft::ui::buttons::ToggleButton;
+use craft::ui::buttons::{Button, ToggleButton};
 use craft::ui::choice::{Checkbox, Radio, RadioGroup, Segmented};
 use craft::ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, bind_tracked};
-use craft::ui::display::Divider;
+use craft::ui::display::{Divider, Shade, Text};
 use craft::ui::form::Field;
 use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
+use craft::ui::popover::Popover;
 use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::access::PopupKind;
 use craft::ui::runtime::env::Env;
+use craft::ui::style::TypeRole;
 use craft::ui::text::{NumberField, NumberValue, RangeAlert};
 use photocraft_engine::presets::PresetsExt;
 use serde_json::Value as Json;
@@ -84,23 +87,89 @@ pub(super) fn remove(ui: &mut egui::Ui, app: &mut PhotocraftApp) -> Option<Range
     ];
     Segmented::new(tl!("Brushed area").to_owned(), bind_tracked!(app.ui.tool_options => remove_subtract), &modes).show(ui);
     Divider::vertical().show(ui);
-    // Photoshop's Mode (Auto / Generative AI on / Generative AI off); our build's image generator does the
-    // generative removal, Auto falls back to the built-in fill when the generator doesn't answer.
-    let generative = string_entries(&[("auto", tl!("Auto")), ("generative", tl!("Generative AI on")), ("classic", tl!("Generative AI off"))]);
-    choose(
-        ui,
-        tl!("Mode"),
-        bind_tracked!(app.ui.tool_options => remove_mode),
-        &generative,
-        true,
-        Some(tl!("Remove with generative AI or with the built-in fill")),
-    );
+    generative_mode(ui, app);
     let (sample_all, after_each, new_layer) = bind_tracked!(app.ui.tool_options => sample_all.remove, remove_after_each_stroke, remove_new_layer);
     // The reference's options bar, in its order and words (#12546).
     check(ui, tl!("Sample all layers"), sample_all, true, Some(tl!("Sample content from all visible layers")));
     check(ui, tl!("Remove after each stroke"), after_each, true, Some(tl!("Remove area after a single stroke")));
     check(ui, tl!("Create new layer"), new_layer, composite, Some(tl!("Create new layer with results")));
     None
+}
+
+/// Whether the Remove tool's Generative AI mode popup is open, kept by the framework per viewer.
+#[derive(Clone, Copy, Default)]
+struct GenerativeOpen(bool);
+
+/// Why Auto and Generative AI on are greyed in our build: no image generator is set in Preferences › Plug-ins.
+const NO_GENERATIVE_FILL: &str = "Generative fill is not available without an image generator: set Image Generator Address in Preferences › Plug-ins";
+/// What Auto and Generative AI on do in our build, with an image generator set.
+const GENERATOR_FILL: &str = "Fills with the image generator set in Preferences › Plug-ins › Image Generator Address";
+/// Why Cloud is greyed with an image generator set: our build's generator runs on the user's own computers.
+const NO_CLOUD: &str = "No cloud service in this build: generative AI runs on the image generator in Preferences › Plug-ins, on your own computers";
+
+/// The Remove tool's Generative AI mode button and its popup (#12558): Mode (Auto, Generative AI on,
+/// Generative AI off) and Generative AI processing (Cloud, Device), the processing greyed while the mode
+/// is Off. The button shows the current mode. Off keeps today's fill. In our build Auto and On are live when an
+/// image generator is set (Preferences › Plug-ins): it runs on the user's own computers, so the processing shows
+/// Device and Cloud is greyed with the reason; `crate::image_generator::with_remove_mode` sends the mode to
+/// `paint.remove`. Without a generator, Auto and On are greyed with the reason, as upstream has them.
+fn generative_mode(ui: &mut egui::Ui, app: &mut PhotocraftApp) {
+    use crate::state::{GenerativeMode, GenerativeProcessing};
+    // Copies, written back only on a pick: a borrow of the tracked options every frame moves their revision.
+    let mut picked = app.ui.tool_options.remove_generative;
+    let caption = match picked.mode {
+        GenerativeMode::Auto => tl!("Auto"),
+        GenerativeMode::On => tl!("Generative AI on"),
+        GenerativeMode::Off => tl!("Generative AI off"),
+    };
+    let off = picked.mode == GenerativeMode::Off;
+    let generator = crate::image_generator::configured(app);
+    let shown_processing = if generator { GenerativeProcessing::Device } else { picked.processing };
+    let mut processing = shown_processing;
+    Row::new().show(ui, |ui, cx| {
+        let open = &mut cx.memory.shown::<GenerativeOpen>(cx.id).0;
+        let button = Button::new(caption.to_owned())
+            .trailing_icon(IconId::new("chevron_down"))
+            .popup(PopupKind::Dialog)
+            .expanded(*open)
+            .tooltip(tl!("Choose whether the Remove tool can use generative AI. Auto decides depending on the scene").to_owned())
+            .show(ui)
+            .response;
+        if craft::ui::contract::clicked(&button) {
+            *open = !*open;
+        }
+        Popover::new(tl!("Generative AI mode").to_owned(), Bind::bound(open)).opened_by(&button).show(ui, |ui, _| {
+            Text::new(tl!("Mode").to_owned()).role(TypeRole::BodyStrong).show(ui);
+            RadioGroup::new(tl!("Mode").to_owned(), Bind::bound(&mut picked.mode)).show(ui, |ui, _| {
+                let why = if generator { tl!(GENERATOR_FILL) } else { tl!(NO_GENERATIVE_FILL) }.to_owned();
+                Radio::new(GenerativeMode::Auto)
+                    .label(tl!("Auto").to_owned())
+                    .detail(tl!("May use generative AI").to_owned())
+                    .enabled(generator)
+                    .tooltip(why.clone())
+                    .show(ui);
+                Radio::new(GenerativeMode::On).label(tl!("Generative AI on").to_owned()).enabled(generator).tooltip(why).show(ui);
+                Radio::new(GenerativeMode::Off).label(tl!("Generative AI off").to_owned()).show(ui);
+            });
+            Divider::horizontal().show(ui);
+            let shade = if off { Shade::Faint } else { Shade::Normal };
+            Text::new(tl!("Generative AI processing").to_owned()).role(TypeRole::BodyStrong).shade(shade).enabled(!off).show(ui);
+            RadioGroup::new(tl!("Generative AI processing").to_owned(), Bind::bound(&mut processing)).enabled(!off).show(ui, |ui, _| {
+                let cloud = Radio::new(GenerativeProcessing::Cloud).label(tl!("Cloud").to_owned()).enabled(!off && !generator);
+                let cloud = if generator { cloud.tooltip(tl!(NO_CLOUD).to_owned()) } else { cloud };
+                cloud.show(ui);
+                let device = Radio::new(GenerativeProcessing::Device).label(tl!("Device").to_owned()).enabled(!off);
+                let device = if generator { device.tooltip(tl!(GENERATOR_FILL).to_owned()) } else { device };
+                device.show(ui);
+            });
+        });
+    });
+    if processing != shown_processing {
+        picked.processing = processing;
+    }
+    if picked != app.ui.tool_options.remove_generative {
+        app.ui.tool_options.remove_generative = picked;
+    }
 }
 
 /// Patch's options: the lasso's operation, then Normal (Source / Destination) or Content-Aware.

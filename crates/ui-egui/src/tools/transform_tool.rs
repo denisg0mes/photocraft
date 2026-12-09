@@ -320,6 +320,7 @@ pub(crate) fn default_interpolation(app: &PhotocraftApp) -> Interpolation {
 /// The mode an `edit.transform.*` / `edit.freeTransform` menu id starts.
 pub fn mode_for_command(id: &str) -> TransformMode {
     match id {
+        "edit.transform.scale" => TransformMode::Scale,
         "edit.transform.rotate" => TransformMode::Rotate,
         "edit.transform.skew" => TransformMode::Skew,
         "edit.transform.distort" => TransformMode::Distort,
@@ -419,3 +420,6 @@ mod tests;
 
 #[cfg(test)]
 mod reference_point_pref_tests;
+
+#[cfg(test)]
+mod smart_object_bar_tests;

@@ -696,6 +696,9 @@ pub struct PhotocraftApp {
     pub(crate) color_picker_preview: Option<color_picker_preview::Preview>,
     /// The brush tip last drawn for the cursor, with the key it was built for (`brush_cursor`).
     pub(crate) brush_tip: Option<(brush_cursor::TipKey, craft::ui::canvas_controls::brush::BrushTip)>,
+    /// The pixel cell of the Pencil, or the Eraser in Pencil or Block mode, when this pass's cursor hides the pointer
+    /// for it: the canvas shows it in the pointer's place (`brush_feedback::show_tip_cell`).
+    pub(crate) tip_cell: Option<tools::brush_feedback::TipCellOutline>,
     /// What the brush ring last read under the pointer and the look it gave, and the read still running
     /// (`brush_cursor::ring_tone`).
     pub(crate) ring_backdrop: brush_cursor::RingBackdrop,
@@ -845,11 +848,15 @@ mod patch_shift_constrain_tests;
 #[cfg(test)]
 mod paths_scroll_tests;
 #[cfg(test)]
+mod pattern_stamp_bar_controls_tests;
+#[cfg(test)]
 mod pencil_pressure_toggles_tests;
 #[cfg(test)]
 mod smart_objects_edit_contents_hint_tests;
 #[cfg(test)]
 mod smudge_alt_finger_tests;
+#[cfg(test)]
+mod sponge_bar_angle_pressure_tests;
 #[cfg(test)]
 mod wand_no_pixels_warning_tests;
 
@@ -1005,6 +1012,8 @@ mod pixel_aspect_tests;
 #[cfg(test)]
 mod edit_paste_no_document_tests;
 #[cfg(test)]
+mod paste_shortcut_copied_files_tests;
+#[cfg(test)]
 mod transform_controls_pointer_tests;
 #[cfg(test)]
 mod transform_fx_tests;
@@ -1157,6 +1166,9 @@ mod options_bar_lead_centred_tests;
 mod options_bar_mode_wheel_tests;
 
 #[cfg(test)]
+mod options_bar_preset_picker_tests;
+
+#[cfg(test)]
 mod gradient_behind_mode_bar_tests;
 
 #[cfg(test)]
@@ -1208,6 +1220,8 @@ mod stroke_timing_tests;
 mod patch_reset_tool_tests;
 #[cfg(test)]
 mod patch_tool_history_names_tests;
+#[cfg(test)]
+mod polygon_lasso_alt_freehand_cursor_tests;
 #[cfg(test)]
 mod polygon_lasso_close_cursor_tests;
 
@@ -1327,6 +1341,12 @@ mod place_visible_centre_tests;
 mod screen_mode_tab_standard_tests;
 
 #[cfg(test)]
+mod screen_mode_reveal_overlay_tests;
+
+#[cfg(test)]
+mod screen_mode_shift_tab_edge_reveal_tests;
+
+#[cfg(test)]
 mod screen_mode_shift_tab_full_screen_tests;
 
 #[cfg(test)]
@@ -1345,3 +1365,6 @@ mod brush_transfer_control_entries_tests;
 mod background_eraser_shift_line_spacing_tests;
 #[cfg(test)]
 mod shape_stroke_width_alert_title_tests;
+
+#[cfg(test)]
+mod view_menu_no_document_tests;

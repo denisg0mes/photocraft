@@ -479,6 +479,19 @@ pub(crate) fn upgrade(value: &mut Value) {
     if let Some(v) = o.remove("pen_rubber_band").filter(Value::is_boolean) {
         put(o, &["path_options"], "rubberBand", v);
     }
+    upgrade_remove_mode(o);
+}
+
+/// Our build's Remove tool Mode before upstream's Generative AI mode (#12558) was `remove_mode`: `"auto"`,
+/// `"generative"` or `"classic"`. It moves to `remove_generative.mode` as Auto, On or Off.
+fn upgrade_remove_mode(o: &mut Map<String, Value>) {
+    let mode = match o.remove("remove_mode").as_ref().and_then(Value::as_str) {
+        Some("auto") => "Auto",
+        Some("generative") => "On",
+        Some("classic") => "Off",
+        _ => return,
+    };
+    put(o, &["remove_generative"], "mode", json!(mode));
 }
 
 /// Moves the brush picker's old view keys into `parts` and `search` (`BrushPickerSettings`), for

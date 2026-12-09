@@ -267,6 +267,29 @@ pub fn install(app: &mut crate::PhotocraftApp) {
     let _ = app;
 }
 
+/// Whether our build has an image generator to remove with: an address in Preferences › Plug-ins › Image Generator
+/// Address (none in the browser build). The Remove tool's Generative AI mode offers Auto and Generative AI on only
+/// then; without one it is upstream's bar, where they are greyed and every stroke is the built-in fill.
+pub(crate) fn configured(app: &crate::PhotocraftApp) -> bool {
+    cfg!(not(target_arch = "wasm32")) && !app.session.prefs().plug_ins.image_generator_address.trim().is_empty()
+}
+
+/// `paint.remove`'s `mode` for the Remove tool's Generative AI mode: Auto asks the image generator and falls back to
+/// the built-in fill with the reason in the status line, Generative AI on asks it or fails with the reason. Off, or no
+/// generator configured, leaves `mode` out, so the stroke is the built-in fill with upstream's params.
+pub(crate) fn with_remove_mode(app: &crate::PhotocraftApp, mut params: Value) -> Value {
+    use crate::state::GenerativeMode;
+    let mode = match app.ui.tool_options.remove_generative.mode {
+        GenerativeMode::Auto => "auto",
+        GenerativeMode::On => "generative",
+        GenerativeMode::Off => return params,
+    };
+    if configured(app) {
+        params["mode"] = Value::from(mode);
+    }
+    params
+}
+
 /// The commands whose end [`job_status`] words.
 pub(crate) const ASKING_COMMANDS: [&str; 2] = ["layer.removeBackground", "paint.remove"];
 
@@ -289,3 +312,6 @@ pub(crate) fn job_status(command: &str, result: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod remove_mode_tests;
