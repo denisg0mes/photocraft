@@ -470,7 +470,7 @@ pub fn cancel(app: &mut PhotocraftApp) {
     }
 }
 
-/// Save for Web (Legacy): refused under an open box, as it would export without the preview (#6737).
+/// Save for Web (Legacy): applies an open box first, as it would otherwise export without it (#6737).
 pub(crate) const SAVE_FOR_WEB: &str = "file.export.saveForWebLegacy";
 
 /// Layer › Copy CSS: refused under an open box too, as it would copy the bounds from before it.
@@ -516,9 +516,10 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
         "edit.redo" => Some(t.session.can_redo()),
         // No Toggle Last State or history jump under the box, and one box at a time.
         "edit.toggleLastState" | "history.selectState" | "edit.contentAwareScale" | "edit.puppetWarp" => Some(false),
-        // Save for Web exports the committed document and would ignore the pending box (#6737).
-        // Copy CSS, likewise, would copy the layers' bounds from before the box.
-        SAVE_FOR_WEB | COPY_CSS | SHARE_MENU | SHARE => Some(false),
+        // Share exports the committed document and would ignore the pending box (#6737). Copy
+        // CSS, likewise, would copy the layers' bounds from before the box. Save for Web stays
+        // live: it applies the box first ([`intercept`]).
+        COPY_CSS | SHARE_MENU | SHARE => Some(false),
         // Rotate and Flip turn the box (not while warping, where the mesh is the box).
         _ if preset_for_command(id).is_some() => Some(t.session.warp().is_none()),
         // Editable type can't be distorted (#2630, as #2701 rules for the menus outside a box).
@@ -554,9 +555,10 @@ pub fn intercept(app: &mut PhotocraftApp, id: &str) -> Option<Result<serde_json:
     match id {
         "edit.undo" => Some(Ok(step(app, false))),
         "edit.redo" => Some(Ok(step(app, true))),
-        "edit.toggleLastState" | "history.selectState" | "edit.contentAwareScale" | "edit.puppetWarp" | SAVE_FOR_WEB | COPY_CSS | SHARE_MENU | SHARE => {
+        "edit.toggleLastState" | "history.selectState" | "edit.contentAwareScale" | "edit.puppetWarp" | COPY_CSS | SHARE_MENU | SHARE => {
             Some(Err("Commit or cancel the transform first".into()))
         }
+        SAVE_FOR_WEB => apply_first(app),
         _ => {
             let preset = preset_for_command(id)?;
             if warping {
@@ -570,6 +572,21 @@ pub fn intercept(app: &mut PhotocraftApp, id: &str) -> Option<Result<serde_json:
             Some(Ok(json!({"transform": app.ui.transform})))
         }
     }
+}
+
+/// Save for Web under an open box applies the box first, as picking another tool does
+/// ([`end_if_left`]), so the export holds what the canvas shows and the shortcut never seems dead
+/// (#6737 refused it instead, with only a status line to say why). `None` once the box has landed
+/// or closed untouched, and Save for Web goes on. A refused box stays open with its reason, as
+/// for New Layer (#5667), so the transform isn't lost. A commit that runs in the background (a
+/// large layer, a placed file) can't be waited for here: Save for Web asks to try again when it
+/// has finished, and is greyed until then.
+fn apply_first(app: &mut PhotocraftApp) -> Option<Result<serde_json::Value, String>> {
+    commit(app);
+    if committing(app).is_some() {
+        return Some(Err(tl!("Free Transform is still being applied; try again when it has finished.").into()));
+    }
+    app.ui.transform.is_some().then(|| Err(if app.ui.status.is_empty() { tl!("The transform couldn't be applied.").into() } else { app.ui.status.clone() }))
 }
 
 /// A flip mirrors the box as it lies on screen (#19621). With the box's top edge upright (a

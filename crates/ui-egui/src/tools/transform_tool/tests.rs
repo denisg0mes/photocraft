@@ -547,21 +547,49 @@ fn image_processor_checks_the_transform_document_for_each_source() {
     assert!(result["errors"].as_array().unwrap().is_empty(), "{result}");
 }
 
-/// #6737: Save for Web exports the committed document, so it is off while a box is pending.
+/// Save for Web under a moved box applies the box first, as picking another tool does, then opens
+/// its dialog: the shortcut and the menu item stay live, and the dialog and the export read the
+/// moved layer, not the committed document from before the box (#6737).
 #[test]
-fn save_for_web_is_off_under_a_pending_transform() {
+fn save_for_web_applies_a_pending_transform_first() {
     let mut app = app_with_square(64, photocraft_geom::Rect::new(8, 8, 24, 24));
     let ctx = app.ctx().clone();
-    assert!(crate::menus::is_enabled(&app, SAVE_FOR_WEB), "enabled with no box");
+    let layer = app.session.active().unwrap().active_layer.unwrap();
+    let before = frame_of(&app, layer).unwrap();
     crate::menus::invoke(&mut app, &ctx, "edit.freeTransform", json!({})).unwrap();
-    assert!(!crate::menus::is_enabled(&app, SAVE_FOR_WEB), "off under the box");
-    assert!(crate::menus::invoke(&mut app, &ctx, SAVE_FOR_WEB, json!({})).is_err(), "the dialog doesn't open");
+    move_box(&mut app, 8.0, 0.0);
+    assert!(crate::menus::is_enabled(&app, SAVE_FOR_WEB), "live under the box");
+    let opened = crate::menus::invoke(&mut app, &ctx, SAVE_FOR_WEB, json!({})).unwrap();
+    assert!(opened.get("dialog").is_some(), "the dialog opens: {opened}");
+    assert!(app.ui.transform.is_none(), "the box was applied");
+    assert_eq!(frame_of(&app, layer), Some(before.translate(8, 0)), "the move landed before the dialog");
+
+    crate::menus::invoke(&mut app, &ctx, "edit.freeTransform", json!({})).unwrap();
+    move_box(&mut app, 8.0, 0.0);
     let path = std::env::temp_dir().join(format!("pc-web6737-{}.png", std::process::id())).to_string_lossy().into_owned();
-    let r = crate::menus::invoke(&mut app, &ctx, SAVE_FOR_WEB, json!({"path": path, "format": "png24"}));
-    assert!(r.is_err() && !std::path::Path::new(&path).exists(), "nor does the export run");
-    assert!(app.ui.transform.is_some(), "the box stays open");
-    cancel(&mut app);
-    assert!(crate::menus::is_enabled(&app, SAVE_FOR_WEB), "back after the box closes");
+    crate::menus::invoke(&mut app, &ctx, SAVE_FOR_WEB, json!({"path": path, "format": "png24"})).unwrap();
+    let written = std::path::Path::new(&path).exists();
+    let _ = std::fs::remove_file(&path);
+    assert!(written, "the export ran");
+    assert!(app.ui.transform.is_none(), "after applying the box");
+    assert_eq!(frame_of(&app, layer), Some(before.translate(16, 0)), "both moves landed");
+}
+
+/// A box whose commit runs in the background can't be waited for: Save for Web starts the commit,
+/// says to try again, and is greyed until the commit lands, then opens as usual.
+#[test]
+fn save_for_web_waits_for_a_transform_applied_in_the_background() {
+    let (mut app, placed, frame, _) = moved_place();
+    let ctx = app.ctx().clone();
+    let err = crate::menus::invoke(&mut app, &ctx, SAVE_FOR_WEB, json!({})).unwrap_err();
+    assert!(err.contains("Free Transform is still being applied"), "{err}");
+    assert!(committing(&app).is_some(), "the commit runs in the background");
+    assert!(!crate::menus::is_enabled(&app, SAVE_FOR_WEB), "greyed while it runs");
+    land_jobs(&mut app);
+    assert!(app.ui.transform.is_none(), "the box ended");
+    assert_eq!(frame_of(&app, placed), Some(frame.translate(8, 0)), "the move landed");
+    let opened = crate::menus::invoke(&mut app, &ctx, SAVE_FOR_WEB, json!({})).unwrap();
+    assert!(opened.get("dialog").is_some(), "then the dialog opens: {opened}");
 }
 
 /// Share exports the committed document, so, like Save for Web (#6737), it is refused while a box
