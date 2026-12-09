@@ -1362,3 +1362,6 @@ mod shape_stroke_width_alert_title_tests;
 
 #[cfg(test)]
 mod view_menu_no_document_tests;
+
+#[cfg(test)]
+mod tool_keys_after_a_select_pick_tests;
