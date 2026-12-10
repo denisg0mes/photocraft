@@ -961,6 +961,8 @@ mod color_swatch_tests;
 mod dialog_title_ellipsis_tests;
 #[cfg(test)]
 mod duplicate_layers_block_tests;
+#[cfg(test)]
+mod duplicate_selection_rows_tests;
 
 #[cfg(test)]
 mod profile_open_tests;
