@@ -91,17 +91,17 @@ fn a_shape_inside_a_group_that_is_not_active_keeps_todays_behaviour() {
 }
 
 #[test]
-fn a_work_path_that_is_not_shown_still_converts_as_today() {
+fn a_work_path_that_is_not_shown_is_not_converted() {
     let (mut app, _) = setup(Tool::ConvertPoint);
     let path = json!({"subpaths": [{"closed": true, "knots": [[50, 450], [150, 450], [150, 550], [50, 550]]}]});
     app.run("path.set", json!({"path": path})).unwrap();
     // As after ⌘↩ or Load as Selection on the Work Path (#8459).
     crate::vector_ui::deselect_loaded_path(&mut app, "work");
     assert!(!crate::vector_ui::work_path_shown(&app));
+    let before = app.session.active().unwrap().doc.work_path.clone();
     let n = steps(&app);
+    // fc060: a path the canvas does not draw is not grabbed (#8459 converted it).
     drag(&mut app, [50.0, 450.0], [90.0, 420.0], Modifiers::NONE);
-    assert_eq!(steps(&app), n + 1);
-    let work = app.session.active().unwrap().doc.work_path.clone().unwrap();
-    let knot = &work.subpaths[0].knots[0];
-    assert!((knot.out_ctrl.x - 90.0).abs() < 1e-3 && (knot.out_ctrl.y - 420.0).abs() < 1e-3, "{:?}", knot.out_ctrl);
+    assert_eq!(steps(&app), n);
+    assert_eq!(app.session.active().unwrap().doc.work_path, before);
 }

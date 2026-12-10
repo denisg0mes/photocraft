@@ -4,7 +4,7 @@ use craft::ui::contract::{Bind, Show as _};
 use photocraft_doc::vector::Path;
 use photocraft_doc::{DocId, Document, LayerContent};
 
-use super::path_ops::{MovedPath, active_type_path, edit_path, path_selection_preview, targeted_vector_mask, work_path_shown_in};
+use super::path_ops::{MovedPath, active_type_path, edit_path, path_selection_preview, targeted_vector_mask};
 use crate::PhotocraftApp;
 use crate::direct_select::PathRef;
 use crate::state::Tool;
@@ -42,6 +42,11 @@ pub(crate) fn selected_saved_path_index(app: &PhotocraftApp) -> Option<(usize, P
     app.session.active()?.doc.paths.iter().enumerate().find(|(_, p)| p.name == sel).map(|(i, p)| (i, p.path.clone()))
 }
 
+/// Whether the Paths panel selects the Work Path: the only way it is the target path the canvas draws.
+fn work_path_targeted(app: &PhotocraftApp) -> bool {
+    app.ui.selected_path.as_deref() == Some("work")
+}
+
 /// View › Show › Target Path (under Extras) hides the paths; the Pen's path in progress stays.
 /// Free Transform Path draws the path through its box instead (transform_tool).
 fn paths_shown(app: &PhotocraftApp) -> bool {
@@ -57,26 +62,22 @@ fn editing_tool(app: &PhotocraftApp, mods: Mods) -> Option<BezierTool> {
     (!matches!(mode.bezier, BezierTool::Anchors)).then_some(mode.bezier)
 }
 
-/// The paths a non-editing tool shows in the canvas of `doc`: the Work Path when shown, the
+/// The paths a non-editing tool shows in the canvas of `doc`: the Work Path when selected, the
 /// selected saved path, the active shape layer's path, a targeted vector mask, a type path, the
 /// Path Selection drag's moved copy and the open Pen draft. The Paths-panel selection and the
 /// targets belong to the active document.
 fn shown_paths(app: &PhotocraftApp, doc: &Document) -> Vec<(PathRef, EditPath)> {
     let active = app.session.active().is_some_and(|st| st.doc.id == doc.id);
-    let tool = app.ui.tool;
-    let anchors = shows_anchors(tool);
     let mut out: Vec<(PathRef, EditPath)> = Vec::new();
     let mut add = |r: PathRef, p: &Path| out.push((r, edit_path(p, r.key())));
     if paths_shown(app) {
         // A Path Selection drag shows its path where the release will put it.
         let moving = path_selection_preview(app, doc);
         let moved = |which: MovedPath| moving.as_ref().filter(|(m, _)| *m == which).map(|(_, p)| p);
-        // The Work Path is drawn only while it is the path selected in the Paths panel or a path
-        // tool is active, as in Photoshop: a Work Path left unselected (one a PSD arrived with,
-        // or after Ctrl-click Load as Selection) would otherwise cover the marching ants (#6551).
-        if let Some(wp) = doc.work_path.as_ref().filter(|_| work_path_shown_in(app, doc))
-            && (anchors || app.ui.selected_path.as_deref() == Some("work"))
-        {
+        // The Work Path is drawn only while it is the path selected in the Paths panel, as in
+        // Photoshop, whatever the tool: with another path or none selected it is not the target
+        // path (#6551, fc060).
+        if let Some(wp) = doc.work_path.as_ref().filter(|_| active && work_path_targeted(app)) {
             add(PathRef::Work, moved(MovedPath::Work).unwrap_or(wp));
         }
         // The saved path selected in the Paths panel is the target path (#6550).
@@ -122,7 +123,9 @@ fn plan(app: &PhotocraftApp, doc: DocId, mods: Mods) -> (BezierTool, Vec<(PathRe
         && let Some(bezier) = editing_tool(app, mods)
     {
         let (paths, refs) = crate::direct_select::edit_paths(app, bezier);
-        return (bezier, refs.into_iter().zip(paths).map(|(r, p)| (r, p, AnchorsShown::All)).collect());
+        // An unselected Work Path is neither drawn nor grabbed by the editing tools (fc060).
+        let work = work_path_targeted(app);
+        return (bezier, refs.into_iter().zip(paths).filter(|(r, _)| work || *r != PathRef::Work).map(|(r, p)| (r, p, AnchorsShown::All)).collect());
     }
     let anchors = if shows_anchors(app.ui.tool) { AnchorsShown::All } else { AnchorsShown::Hidden };
     (BezierTool::Anchors, shown_paths(app, &state.doc).into_iter().map(|(r, p)| (r, p, anchors)).collect())

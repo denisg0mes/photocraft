@@ -262,7 +262,7 @@ fn pen_keeps_anchors_of_a_finished_path() {
 fn an_unselected_work_path_is_not_drawn_over_the_canvas() {
     // #6551: Ctrl-click Load as Selection leaves the Paths panel's selection alone, yet the Work
     // Path stayed drawn over the new selection's edge. Photoshop draws it only while selected
-    // in the Paths panel (or a path tool is active).
+    // in the Paths panel.
     let mut app = app();
     let path = json!({"subpaths": [{"closed": true, "knots": [
         {"anchor": [20, 20], "in": [20, 20], "out": [20, 20]},
@@ -286,12 +286,76 @@ fn an_unselected_work_path_is_not_drawn_over_the_canvas() {
     app.ui.selected_path = Some("Saved".into());
     app.ui.tool = Tool::Move;
     assert_eq!(work_anchors(&app), None);
-    // A path tool shows the Work Path it edits even when the panel selection was cleared.
+    // The path tools draw it only while selected too (fc060; #6551 drew it for any path tool).
     app.ui.selected_path = None;
     for tool in [Tool::Pen, Tool::PathSelection] {
         app.ui.tool = tool;
-        assert!(work_anchors(&app).is_some(), "{tool:?}: path tools draw the Work Path");
+        assert_eq!(work_anchors(&app), None, "{tool:?}: an unselected Work Path stays off the canvas");
     }
+}
+
+/// fc060: the canvas draws only the path the Paths panel selects. With Path 1 selected, or nothing, the Work Path is
+/// not drawn by any path tool, so a new path never looks drawn onto it.
+#[test]
+fn the_path_tools_draw_only_the_selected_path() {
+    let mut app = app();
+    let square = |x: f64| json!({"subpaths": [{"closed": true, "knots": [[x, 20.0], [x + 40.0, 20.0], [x + 40.0, 60.0]]}]});
+    app.run("path.set", json!({"name": "work", "path": square(20.0)})).unwrap();
+    app.run("path.set", json!({"name": "Path 1", "path": square(100.0)})).unwrap();
+    let tools = [Tool::Pen, Tool::CurvaturePen, Tool::FreeformPen, Tool::PathSelection, Tool::DirectSelection];
+    for selected in [Some("Path 1"), None] {
+        app.ui.selected_path = selected.map(Into::into);
+        for tool in tools {
+            app.ui.tool = tool;
+            let drawn: Vec<PathRef> = overlay(&app).into_iter().map(|(r, ..)| r).collect();
+            let expected: Vec<PathRef> = selected.map(|_| PathRef::Saved(0)).into_iter().collect();
+            assert_eq!(drawn, expected, "{tool:?} with {selected:?} selected");
+        }
+    }
+    app.ui.selected_path = Some("work".into());
+    for tool in tools {
+        app.ui.tool = tool;
+        let drawn: Vec<PathRef> = overlay(&app).into_iter().map(|(r, ..)| r).collect();
+        assert_eq!(drawn, [PathRef::Work], "{tool:?} with the Work Path selected");
+    }
+}
+
+/// fc060: the Paths panel's Create New Path selects the new empty path, and the next Pen path goes into it, not into the
+/// Work Path that was selected before.
+#[test]
+fn a_new_path_from_the_paths_panel_is_selected_and_takes_the_next_pen_path() {
+    let mut app = app();
+    app.ui.tool = Tool::Pen;
+    clicks(&mut app, &[[20.0, 20.0], [120.0, 20.0]]);
+    pen_commit(&mut app, false);
+    assert_eq!(app.ui.selected_path.as_deref(), Some("work"));
+    let work = app.session.active().unwrap().doc.work_path.clone();
+    apply(&mut app, PathsEvent::footer(PathsFooterButton::New, Vec::new(), Mods::default()));
+    assert_eq!(app.ui.selected_path.as_deref(), Some("Path 1"), "the new path is selected");
+    clicks(&mut app, &[[30.0, 80.0], [150.0, 90.0]]);
+    pen_commit(&mut app, false);
+    let doc = &app.session.active().unwrap().doc;
+    let path1 = &doc.paths.iter().find(|p| p.name == "Path 1").expect("Path 1").path;
+    let anchors: Vec<Vec<[f64; 2]>> = path1.subpaths.iter().map(|s| s.knots.iter().map(|k| [k.anchor.x, k.anchor.y]).collect()).collect();
+    assert_eq!(anchors, [vec![[30.0, 80.0], [150.0, 90.0]]], "the Pen path went into Path 1");
+    assert_eq!(doc.work_path, work, "the Work Path is untouched");
+    assert_eq!(app.ui.selected_path.as_deref(), Some("Path 1"));
+}
+
+/// fc060: an unselected Work Path is not drawn, so a Pen press at its end starts a new path, which replaces it, instead
+/// of carrying the invisible path on.
+#[test]
+fn a_press_at_the_end_of_an_unselected_work_path_starts_a_new_path() {
+    let mut app = app();
+    app.ui.tool = Tool::Pen;
+    clicks(&mut app, &[[30.0, 40.0], [130.0, 40.0]]);
+    pen_commit(&mut app, false);
+    apply(&mut app, PathsEvent::Select(None));
+    clicks(&mut app, &[[130.0, 40.0], [130.0, 120.0]]);
+    pen_commit(&mut app, false);
+    let work = app.session.active().unwrap().doc.work_path.clone().expect("a work path");
+    let anchors: Vec<Vec<[f64; 2]>> = work.subpaths.iter().map(|s| s.knots.iter().map(|k| [k.anchor.x, k.anchor.y]).collect()).collect();
+    assert_eq!(anchors, [vec![[130.0, 40.0], [130.0, 120.0]]], "a new Work Path, not the old one carried on");
 }
 
 /// #9114: the active type layer's Type Path shows with the Pen, whose Auto Add/Delete edits it.
@@ -371,15 +435,16 @@ fn making_a_selection_from_the_pen_path_deselects_and_hides_it() {
     assert!(!work_path_shown(&app) && saved_anchors(&app).is_some(), "a saved path keeps the Work Path hidden");
     assert_eq!(work_anchors(&app), None);
     let hidden = app.ui.hidden_work_path.take();
-    assert!(work_anchors(&app).is_some(), "the Work Path adds its own outline when shown");
+    assert_eq!(work_anchors(&app), None, "with a saved path selected the Work Path is not drawn, hidden or not (fc060)");
     app.ui.hidden_work_path = hidden;
     app.ui.selected_path = None;
-    // Another Work Path made any other way (Make Work Path, `path.set` over the control
-    // channel…) is a different path: it shows without being selected.
+    // Another Work Path made any other way (`path.set` over the control channel…) is a different
+    // path: no longer hidden, yet not drawn until it is selected (fc060).
     let other = json!({"subpaths": [{"closed": true, "knots": [{"anchor": [5, 5]}, {"anchor": [50, 5]}, {"anchor": [50, 50]}]}]});
     app.run("path.set", json!({"name": "work", "path": other})).unwrap();
     assert_eq!(app.ui.selected_path, None);
-    assert!(work_path_shown(&app) && work_anchors(&app).is_some(), "a changed Work Path is shown");
+    assert!(work_path_shown(&app), "a changed Work Path is no longer hidden");
+    assert_eq!(work_anchors(&app), None, "but not drawn while unselected");
     // Selecting it in the Paths panel shows it again.
     app.ui.selected_path = Some("work".into());
     assert!(work_anchors(&app).is_some());

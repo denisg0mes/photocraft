@@ -44,6 +44,7 @@ fn with_work_path(x: f64) -> Box<PhotocraftApp> {
     let mut app = app();
     let path = json!({"subpaths": [{"closed": true, "knots": [[x, 300.0], [x + 60.0, 300.0], [x + 60.0, 360.0], [x, 360.0]]}]});
     app.run("path.set", json!({"name": "work", "path": path})).unwrap();
+    app.ui.selected_path = Some("work".into());
     app
 }
 

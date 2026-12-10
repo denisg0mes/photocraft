@@ -30,6 +30,7 @@ fn with_path(app: &mut PhotocraftApp) {
         [40, 120],
     ]}]});
     app.run("path.set", json!({"name": "work", "path": path})).unwrap();
+    app.ui.selected_path = Some("work".into());
 }
 
 fn work(app: &PhotocraftApp) -> Path {
@@ -214,6 +215,7 @@ fn a_closed_curvature_pen_path_stays_editable_with_the_curvature_pen() {
 fn with_corner_square(app: &mut PhotocraftApp) {
     let path = json!({"subpaths": [{"closed": true, "knots": [[40, 40], [160, 40], [160, 160], [40, 160]]}]});
     app.run("path.set", json!({"name": "work", "path": path})).unwrap();
+    app.ui.selected_path = Some("work".into());
 }
 
 #[test]
@@ -274,6 +276,7 @@ fn a_curvature_pen_double_click_through_the_canvas_rounds_a_corner() {
 /// last anchor: a marker on an anchor takes the drag instead (see `type_path_placement`).
 pub(super) fn type_on_a_path(app: &mut PhotocraftApp) -> u64 {
     app.run("path.set", json!({"name": "work", "path": {"subpaths": [{"closed": false, "knots": [[100, 20], [100, 180]]}]}})).unwrap();
+    app.ui.selected_path = Some("work".into());
     let id = app.run("type.create", json!({"x": 20, "y": 70, "text": "On a path", "size": 24})).unwrap()["layer"].as_u64().unwrap();
     app.run("type.attachToPath", json!({})).unwrap();
     app.run("type.setPathPlacement", json!({"end": 120})).unwrap();

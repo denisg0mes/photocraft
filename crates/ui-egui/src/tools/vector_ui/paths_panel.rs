@@ -306,7 +306,11 @@ pub(crate) fn apply(app: &mut PhotocraftApp, event: PathsEvent<PathRef>) {
                     run(app, "layer.vectorMask.fromPath", json!({"name": name}));
                 }
                 PathsFooterButton::New => {
-                    run(app, "path.set", json!({"name": free_path_name(&doc), "path": {"subpaths": []}}));
+                    // The new path is selected, so the next Pen path goes into it, as in Photoshop (fc060).
+                    let name = free_path_name(&doc);
+                    if run(app, "path.set", json!({"name": name, "path": {"subpaths": []}})).is_some() {
+                        app.ui.selected_path = Some(name);
+                    }
                 }
                 PathsFooterButton::Delete => {
                     let targets = if rows.is_empty() { vec![selected] } else { rows };

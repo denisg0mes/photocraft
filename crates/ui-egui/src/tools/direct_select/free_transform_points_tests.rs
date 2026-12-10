@@ -47,6 +47,7 @@ fn work_path_app() -> Box<PhotocraftApp> {
         [40, 120],
     ]}]});
     app.run("path.set", json!({"name": "work", "path": path})).unwrap();
+    app.ui.selected_path = Some("work".into());
     app
 }
 

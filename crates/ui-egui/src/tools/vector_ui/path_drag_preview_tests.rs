@@ -73,6 +73,7 @@ fn near(drawn: &[(f64, f64)], p: Point) -> bool {
 fn a_work_path_drag_shows_the_path_where_the_release_puts_it() {
     let mut app = app();
     app.run("path.set", json!({"path": {"subpaths": [square(20.0, 20.0, 40.0)]}})).unwrap();
+    app.ui.selected_path = Some("work".into());
     let before = work(&app);
     let rev = revision(&app);
     press_and_move(&mut app, [20.0, 40.0], [30.4, 45.6]);
@@ -94,6 +95,7 @@ fn a_work_path_drag_shows_the_path_where_the_release_puts_it() {
 fn a_click_shows_no_move() {
     let mut app = app();
     app.run("path.set", json!({"path": {"subpaths": [square(20.0, 20.0, 40.0)]}})).unwrap();
+    app.ui.selected_path = Some("work".into());
     press_and_move(&mut app, [20.0, 40.0], [20.2, 40.1]);
     assert!(preview(&app).is_none());
 }
@@ -102,6 +104,7 @@ fn a_click_shows_no_move() {
 fn only_the_selected_component_moves_in_the_preview() {
     let mut app = app();
     app.run("path.set", json!({"path": {"subpaths": [square(20.0, 20.0, 40.0), square(120.0, 120.0, 40.0)]}})).unwrap();
+    app.ui.selected_path = Some("work".into());
     let before = work(&app);
     // Pressing the first square's edge selects that component only.
     press_and_move(&mut app, [20.0, 40.0], [25.0, 47.0]);
@@ -159,6 +162,7 @@ fn a_shape_layer_drag_moves_its_outline_before_its_fill() {
 fn a_stale_drag_previews_nothing() {
     let mut app = app();
     app.run("path.set", json!({"path": {"subpaths": [square(20.0, 20.0, 40.0)]}})).unwrap();
+    app.ui.selected_path = Some("work".into());
     press_and_move(&mut app, [20.0, 40.0], [30.0, 50.0]);
     assert!(preview(&app).is_some());
     // The document changed under the drag, so its release moves nothing either.

@@ -295,6 +295,7 @@ fn the_curvature_pen_carries_on_the_selected_subpath_of_two_that_end_together() 
     use photocraft_doc::vector::Subpath;
     let mut app = app(Tool::CurvaturePen);
     set_work_path(&mut app, vec![Subpath::polyline(&[(20.0, 20.0), (80.0, 80.0)]), Subpath::polyline(&[(200.0, 20.0), (80.0, 80.0)])]);
+    app.ui.selected_path = Some("work".into());
     select_anchor(&mut app, crate::direct_select::PathRef::Work, [1, 1]);
     click(&mut app, 140.0, 150.0);
     assert_eq!(app.ui.pen.as_ref().and_then(|p| p.resumes.as_ref()).map(|r| r.index), Some(1), "the selected subpath");
@@ -351,6 +352,7 @@ fn a_curved_path_carries_on_from_its_first_endpoint_with_its_handles_swapped() {
     let start = Knot::smooth(Point::new(20.0, 20.0), Point::new(10.0, 30.0), Point::new(30.0, 10.0));
     let middle = Knot::smooth(Point::new(50.0, 60.0), Point::new(40.0, 50.0), Point::new(60.0, 70.0));
     set_work_path(&mut app, vec![Subpath { closed: false, knots: vec![start, middle, Knot::corner(80.0, 80.0)], op: Default::default() }]);
+    app.ui.selected_path = Some("work".into());
     select_anchor(&mut app, crate::direct_select::PathRef::Work, [0, 0]);
     click(&mut app, 0.0, 100.0);
     let pen = app.ui.pen.as_ref().expect("the path is carried on");
@@ -395,6 +397,7 @@ fn a_resumed_subpath_keeps_its_operation_and_a_stale_draft_is_refused() {
     let mut app = app(Tool::Pen);
     let open = |ax: f64, bx: f64, op: &str| json!({"closed": false, "op": op, "knots": [{"anchor": [ax, 20.0]}, {"anchor": [bx, 20.0]}]});
     app.run("path.set", json!({"name": "work", "path": {"subpaths": [open(20.0, 80.0, "subtract")]}})).unwrap();
+    app.ui.selected_path = Some("work".into());
     click(&mut app, 80.0, 20.0);
     click(&mut app, 80.0, 80.0);
     crate::vector_ui::pen_commit(&mut app, false);

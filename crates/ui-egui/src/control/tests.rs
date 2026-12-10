@@ -543,6 +543,7 @@ fn agent_can_inspect_and_choose_pen_make_selection_from_full_context_menu() {
     let ctx = app.ctx().clone();
     app.run("file.new", json!({"width": 32, "height": 32})).unwrap();
     app.run("path.set", json!({"name":"work","path":{"subpaths":[{"closed":true,"knots":[[2,2],[20,2],[20,20]]}]}})).unwrap();
+    app.ui.selected_path = Some("work".into());
     let result = pointer(
         &mut app,
         json!({

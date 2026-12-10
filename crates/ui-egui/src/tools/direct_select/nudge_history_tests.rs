@@ -20,6 +20,7 @@ fn app() -> Box<PhotocraftApp> {
     app.ui.tool = Tool::DirectSelection;
     let path = json!({"subpaths": [{"closed": true, "knots": [[40, 40], [120, 40], [120, 120], [40, 120]]}]});
     app.run("path.set", json!({"name": "work", "path": path})).unwrap();
+    app.ui.selected_path = Some("work".into());
     app
 }
 

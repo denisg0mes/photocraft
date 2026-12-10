@@ -201,8 +201,8 @@ fn doc_path<'a>(doc: &'a Document, name: &str) -> Option<&'a Path> {
 }
 
 /// The path a Pen path carries on (#6593): a targeted vector mask, else in Shape mode the
-/// selected shape layer's, else the path a new Pen path would join (the one selected in the Paths
-/// panel, else the work path). Its Paths-panel name ("layer" for a layer's), layer and path.
+/// selected shape layer's, else the path selected in the Paths panel, which a new Pen path joins.
+/// Its Paths-panel name ("layer" for a layer's), layer and path.
 fn resume_target(app: &PhotocraftApp) -> Option<(String, Option<u64>, &Path)> {
     let st = app.session.active()?;
     if let Some(id) = targeted_vector_mask_id(app) {
@@ -214,11 +214,9 @@ fn resume_target(app: &PhotocraftApp) -> Option<(String, Option<u64>, &Path)> {
         let LayerContent::Shape(sh) = &l.content else { return None };
         return Some(("layer".to_string(), Some(l.id.0), &sh.path));
     }
-    let name = app.ui.selected_path.clone().filter(|n| path_exists(&st.doc, n)).unwrap_or_else(|| "work".into());
-    // A Work Path hidden by Make Selection isn't carried on: a new path replaces it (#6079).
-    if name == "work" && !work_path_shown(app) {
-        return None;
-    }
+    // Only the path selected in the Paths panel is carried on: an unselected Work Path is not drawn, so a press at
+    // its end starts a new path that replaces it (#6079, fc060).
+    let name = app.ui.selected_path.clone().filter(|n| path_exists(&st.doc, n))?;
     let p = doc_path(&st.doc, &name)?;
     Some((name, None, p))
 }
