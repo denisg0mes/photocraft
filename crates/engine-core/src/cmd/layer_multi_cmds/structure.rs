@@ -465,17 +465,19 @@ fn duplicate_layers(s: &mut Session, sel: Vec<LayerId>, in_place: bool, name: Op
         // holds across groups too: the copy of a layer from another group leaves it and joins the
         // block in the topmost original's parent. A clipped copy whose base is not copied keeps
         // its clipping flag and clips to what the block puts below it. Only artboard copies are
-        // placed beside their boards one by one (below).
-        let block = !ids.iter().any(|id| doc.layer(*id).is_some_and(|l| l.artboard().is_some()));
-        let mut above = ids.last().copied();
+        // placed beside their boards one by one (below); the other layers selected with a board
+        // still form the block, above the topmost of them.
+        let is_board = |doc: &Document, id: LayerId| doc.layer(id).is_some_and(|l| l.artboard().is_some());
+        let mut above = ids.iter().rev().find(|id| !is_board(doc, **id)).copied();
         let mut copies = Vec::new();
         let mut new_active = None;
         for id in ids {
+            let board = is_board(doc, id);
             // Match the single-layer duplicate path: Background copies become
             // ordinary layers, while normal copies retain their original locks.
             let dup = crate::commands::layer_copy(doc, id, add_copy)?;
-            let nid = if block { doc.insert_above(above, dup) } else { doc.insert_above(Some(id), dup) };
-            if block {
+            let nid = if board { doc.insert_above(Some(id), dup) } else { doc.insert_above(above, dup) };
+            if !board {
                 above = Some(nid);
             }
             if !in_place {
@@ -586,3 +588,7 @@ mod group_from_layers_lock_carry_tests;
 #[cfg(test)]
 #[path = "group_from_layers_artboard_tests.rs"]
 mod group_from_layers_artboard_tests;
+
+#[cfg(test)]
+#[path = "duplicate_block_tests.rs"]
+mod duplicate_block_tests;
