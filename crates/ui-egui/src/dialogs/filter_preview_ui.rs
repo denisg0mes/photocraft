@@ -132,15 +132,14 @@ fn picture(app: &PhotocraftApp, ctx: &egui::Context, id: DialogId) -> Option<Opt
 }
 
 /// The top dialog, when it has the preview pane: the image under it is then the preview's locator (another dialog
-/// opened over it takes the input). Not while the image is something else of the dialog's: the Blur Gallery's pins
-/// (`blur_pins`) or a dropper armed on the canvas.
+/// opened over it takes the input). Not while a dropper is armed on the canvas.
 pub(crate) fn locator(app: &PhotocraftApp) -> Option<DialogId> {
     if app.dialog_dropper.is_some() {
         return None;
     }
     let id = app.framework.dialogs.stack().top()?;
     let key = app.framework.dialogs.get_by_id::<HostedParamDialog>(id)?.key()?;
-    (shows(key) && !crate::blur_pins::handles(key)).then_some(id)
+    shows(key).then_some(id)
 }
 
 /// Centre the top dialog's preview pane on document point `point`, clamped to the image, as a click on the image
@@ -176,9 +175,11 @@ fn document_point(picture: Pos2, k: u32) -> [f64; 2] {
 }
 
 /// Whether the dialog of `command` gets the preview pane: Filter menu dialogs, as in Photoshop. Image › Rotation ›
-/// Arbitrary and the adjustment dialogs keep only the on-canvas preview, and Select and Mask is a workspace.
+/// Arbitrary and the adjustment dialogs keep only the on-canvas preview, and Select and Mask is a workspace. The Blur
+/// Gallery's pin dialogs (`blur_pins`) have none either: Photoshop's Blur Gallery previews on the full-size canvas, where
+/// its pins are, and shows no thumbnail.
 pub(crate) fn shows(command: &str) -> bool {
-    command.starts_with("filter.")
+    command.starts_with("filter.") && !crate::blur_pins::handles(command)
 }
 
 /// A composite as monitor pixels, matching the canvas (`canvas::display_image`).
@@ -388,6 +389,12 @@ mod tests {
         for (command, pane) in [
             ("filter.blur.gaussianBlur", true),
             ("filter.sharpen.smartSharpen", true),
+            // The Blur Gallery's pin dialogs preview on the canvas only; Path Blur's generic dialog keeps its pane.
+            (crate::blur_pins::IRIS, false),
+            (crate::blur_pins::COMMAND, false),
+            (crate::blur_pins::SPIN, false),
+            (crate::blur_pins::TILT, false),
+            ("filter.blurGallery.pathBlur", true),
             // Photoshop's Rotate Canvas and the adjustment dialogs have no preview pane; Select and Mask is a workspace.
             ("image.rotation.arbitrary", false),
             ("image.adjustments.brightnessContrast", false),
