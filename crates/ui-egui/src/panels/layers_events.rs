@@ -778,7 +778,21 @@ fn select_param_ids(p: &Value) -> Vec<u64> {
 
 /// Runs the actions in order: a type session commits before a select, the mask targets switch,
 /// `Value::Null` params (and the fill layers that open a dialog) run as the menu item does.
+///
+/// A command that makes another layer active (the selected rows dropped on New Layer duplicate them and select the
+/// copies) reveals it as the menu item does ([`crate::layer_reveal`]): the reveal moves the list's lead to its row.
+/// Without it the lead stayed on the row it was on, and that original, no longer selected, kept the lead's look beside
+/// the selected copies. A selection the rows themselves made (`layer.select`) is already where the list put its lead.
 pub(crate) fn run_actions(app: &mut PhotocraftApp, ctx: &egui::Context, actions: Vec<Action>) {
+    let picked_in_rows = actions.iter().any(|(id, _)| id == "layer.select");
+    let revealed = crate::layer_reveal::mark(app);
+    run_each(app, ctx, actions);
+    if !picked_in_rows {
+        crate::layer_reveal::file(app, revealed);
+    }
+}
+
+fn run_each(app: &mut PhotocraftApp, ctx: &egui::Context, actions: Vec<Action>) {
     for (id, mut p) in actions {
         // A row click commits even when it selects the layer already being edited (#5584); a
         // multi-row selection that leaves the edited layer out is a layer switch (#6483).
