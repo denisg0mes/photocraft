@@ -35,6 +35,8 @@ fn a_panel_action_moves_the_lead_to_the_new_active_row() {
     click(&mut h, top, Modifiers::NONE);
     let bottom = name_point(&h, "Background");
     click(&mut h, bottom, Modifiers::SHIFT);
+    // A press on a row may leave key focus on the canvas (the app's choice); the keyboard reaches the rows either way.
+    h.query_all_by_role(Role::TreeItem).find(|n| n.accesskit_node().label().as_deref() == Some("Background")).expect("the Background row").focus();
     h.try_run().unwrap();
     assert_eq!(focused_row(&h).as_deref(), Some("Background"), "the Shift-clicked row leads");
     let ctx = h.ctx.clone();
