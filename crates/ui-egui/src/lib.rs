@@ -959,8 +959,6 @@ mod color_picker_position_memory_tests;
 mod color_swatch_tests;
 #[cfg(test)]
 mod dialog_title_ellipsis_tests;
-#[cfg(test)]
-mod layers_lead_follows_active_tests;
 
 #[cfg(test)]
 mod profile_open_tests;
@@ -973,6 +971,9 @@ mod input_tests;
 
 #[cfg(test)]
 mod home_chrome_tests;
+
+#[cfg(test)]
+mod layers_lead_follows_active_tests;
 
 #[cfg(test)]
 mod pen_variants_tests;
